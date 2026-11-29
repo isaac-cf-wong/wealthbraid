@@ -66,6 +66,39 @@ def test_review_shows_reasoning_confidence_and_approves_as_configured_human(clie
     assert decided.decision.actor == "human:alice"
 
 
+def test_review_flags_obsolete_proposals_and_rejects_them_in_bulk(client, funded_book):
+    target = funded_book.state().sorted_entries()[1].id
+    void = {"kind": "correction", "data": {"target": target, "reason": "duplicate"}}
+    first, second = (
+        funded_book.propose(actor=AGENT, tool="c", summary="s", changes=[void], reasoning="r", confidence=0.8)
+        for _ in range(2)
+    )
+    live = _pending(funded_book)
+    funded_book.decide(first.id, actor="human:alice", verdict="approve")
+
+    page = client.get("/review")
+    assert "Reject all 1 obsolete" in page.text
+    assert f"Can no longer apply: cannot correct {target}: voided by" in page.text
+    obsolete_card = page.text.split(f'id="op-{second.id}"')[1].split("</article>")[0]
+    live_card = page.text.split(f'id="op-{live.id}"')[1].split("</article>")[0]
+    assert 'value="approve"' not in obsolete_card
+    assert 'value="approve"' in live_card
+
+    refused = client.post("/review/reject-obsolete", data={"csrf": "wrong"}, headers={"origin": BASE})
+    assert refused.status_code == 403
+    assert funded_book.state().operations[second.id].status == "pending"
+
+    response = client.post(
+        "/review/reject-obsolete", data={"csrf": _token(page.text)}, headers={"origin": BASE}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    state = funded_book.state()
+    assert state.operations[second.id].status == "rejected"
+    assert state.operations[second.id].decision.actor == "human:alice"
+    assert state.operations[live.id].status == "pending"
+    assert "obsolete" not in client.get("/review").text
+
+
 def test_write_without_token_or_from_other_origin_is_refused(client, funded_book):
     operation = _pending(funded_book)
     token = _token(client.get("/review").text)

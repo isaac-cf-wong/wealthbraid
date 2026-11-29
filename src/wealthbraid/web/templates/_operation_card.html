@@ -45,6 +45,7 @@
     </section>
   {% endfor %}
 
+  {% if op.obsolete %}<div class="error-box" role="alert">Can no longer apply: {{ op.obsolete | join("; ") }}. Reject it.</div>{% endif %}
   {% if error %}<div class="error-box" role="alert">{{ error }}</div>{% endif %}
 
   {% if op.status == "pending" %}
@@ -52,7 +53,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       {% if op.stale %}<span class="warning">The book changed since this was proposed; approval re-checks it.</span>{% endif %}
       <input type="text" name="note" placeholder="Note (optional)" aria-label="Decision note">
-      <button class="btn primary" name="verdict" value="approve">Approve</button>
+      {% if not op.obsolete %}<button class="btn primary" name="verdict" value="approve">Approve</button>{% endif %}
       <button class="btn danger" name="verdict" value="reject">Reject</button>
     </form>
   {% elif op.decision %}

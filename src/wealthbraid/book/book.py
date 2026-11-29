@@ -71,6 +71,12 @@ def check_actor(actor: str) -> str:
     return actor
 
 
+def _check_decider(actor: str) -> None:
+    check_actor(actor)
+    if not actor.startswith(HUMAN_PREFIX):
+        raise PolicyError(f"{actor} cannot decide operations; only a human can")
+
+
 class Book:
     """A wealthbraid book on disk."""
 
@@ -226,9 +232,7 @@ class Book:
             ValidationError: If approved changes no longer apply to the book.
 
         """
-        check_actor(actor)
-        if not actor.startswith(HUMAN_PREFIX):
-            raise PolicyError(f"{actor} cannot decide operations; only a human can")
+        _check_decider(actor)
         if verdict not in ("approve", "reject"):
             raise ValidationError(f"verdict must be 'approve' or 'reject', not {verdict!r}")
         with self.store.lock():
@@ -245,6 +249,49 @@ class Book:
             self._check(state, staged.records, "cannot approve: the changes no longer apply")
             staged.commit()
         return self._operation(operation_id)
+
+    def reject_obsolete(self, *, actor: str, note: str | None = None) -> list[str]:
+        """Reject every pending operation that can no longer apply.
+
+        An operation is obsolete when :meth:`BookState.obsolete_reasons` finds a
+        reason, for example a correction whose target another operation already
+        voided. All rejections are written in one append; each decision note
+        records the reasons.
+
+        Args:
+            actor: The deciding human.
+            note: An optional note, recorded before the reasons.
+
+        Returns:
+            The ids of the rejected operations, in proposal order.
+
+        Raises:
+            PolicyError: If the actor is not a human.
+
+        """
+        _check_decider(actor)
+        with self.store.lock():
+            state = self._writable_state()
+            pending = sorted(
+                (op for op in state.operations.values() if op.status == "pending"), key=lambda op: op.record.seq
+            )
+            obsolete = [(op, reasons) for op in pending if (reasons := state.obsolete_reasons(op))]
+            if not obsolete:
+                return []
+            staged = self.store.begin()
+            for operation, reasons in obsolete:
+                reason = "obsolete: " + "; ".join(reasons)
+                self._stage_decision(
+                    staged,
+                    op_record=operation.record,
+                    operation=operation.data,
+                    actor=actor,
+                    verdict="reject",
+                    note=f"{note} ({reason})" if note else reason,
+                )
+            self._check(state, staged.records, "cannot reject obsolete operations")
+            staged.commit()
+        return [operation.id for operation, _ in obsolete]
 
     def add_evidence(
         self,

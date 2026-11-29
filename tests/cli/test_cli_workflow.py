@@ -197,6 +197,49 @@ def test_generic_proposal_from_stdin(cli_book):
     assert bad.exit_code == 2
 
 
+def test_review_marks_obsolete_and_reject_obsolete_clears_them(cli_book):
+    proposal = {
+        "tool": "agent.categorize",
+        "summary": "Groceries",
+        "reasoning": "Supermarket receipt.",
+        "confidence": 0.9,
+        "changes": [
+            {
+                "kind": "entry",
+                "data": {
+                    "date": "2026-02-02",
+                    "postings": [
+                        {"account": "Expenses:Food", "amount": "20.00", "commodity": "EUR"},
+                        {"account": "Assets:Bank:Checking", "amount": "-20.00", "commodity": "EUR"},
+                    ],
+                },
+            }
+        ],
+    }
+    added = ok_json(wb(cli_book, *HUMAN, "propose", "-", "--approve", "--json", stdin=json.dumps(proposal)))
+    void = {
+        "tool": "entry.void",
+        "summary": "Void duplicate",
+        "reasoning": "Duplicate.",
+        "confidence": 0.9,
+        "changes": [{"kind": "correction", "data": {"target": added["results"][0], "reason": "duplicate"}}],
+    }
+    first, second = (ok_json(wb(cli_book, *AGENT, "propose", "-", "--json", stdin=json.dumps(void))) for _ in range(2))
+    ok_json(wb(cli_book, *HUMAN, "ops", "approve", first["id"], "--json"))
+
+    queue = ok_json(wb(cli_book, "review", "--json"))
+    assert queue["counts"]["obsolete_operations"] == 1
+    assert queue["pending_operations"][0]["obsolete"][0].startswith("cannot correct")
+    text = wb(cli_book, "review")
+    assert f"{second['id']}  conf 0.90 OBSOLETE" in text.stdout
+    assert "ops reject-obsolete" in text.stdout
+
+    assert wb(cli_book, *AGENT, "ops", "reject-obsolete", "--json").exit_code != 0
+    rejected = ok_json(wb(cli_book, *HUMAN, "ops", "reject-obsolete", "--json"))
+    assert rejected == {"rejected": [second["id"]]}
+    assert ok_json(wb(cli_book, "review", "--json"))["counts"]["pending_operations"] == 0
+
+
 def test_statement_pipeline_via_cli(cli_book, tmp_path):
     statement = tmp_path / "jan.csv"
     statement.write_text("Date,Description,Amount\n2026-01-31,SALARY,3000.00\n2026-01-15,COFFEE BAR,-3.50\n")

@@ -145,6 +145,17 @@ def ops_reject_command(
 
 
 @handle_errors
+def ops_reject_obsolete_command(
+    note: Annotated[str | None, typer.Option(help="Recorded before the reasons on every rejection.")] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Reject every pending operation that can no longer apply (humans only)."""
+    book = open_book()
+    rejected = book.reject_obsolete(actor=resolve_actor(book), note=note)
+    emit({"rejected": rejected}, as_json, lambda d: f"Rejected {len(d['rejected'])} obsolete operation(s).")
+
+
+@handle_errors
 def review_command(at: AtOption = None, as_json: JsonOption = False) -> None:
     """Show everything waiting for a human: proposals, unmatched lines, reconciliation exceptions, issues."""
     queue = review_queue(read_state(at))
@@ -154,9 +165,15 @@ def review_command(at: AtOption = None, as_json: JsonOption = False) -> None:
         counts = q["counts"]
         out.append(f"Pending operations ({counts['pending_operations']}):")
         out.extend(
-            f"  {op['id']}  conf {op['confidence']:.2f}{' LOW' if op['low_confidence'] else ''}  {op['actor']}  {op['summary']}"
+            f"  {op['id']}  conf {op['confidence']:.2f}{' LOW' if op['low_confidence'] else ''}"
+            f"{' OBSOLETE' if op['obsolete'] else ''}  {op['actor']}  {op['summary']}"
             for op in q["pending_operations"]
         )
+        if counts["obsolete_operations"]:
+            out.append(
+                f"  {counts['obsolete_operations']} can no longer apply; "
+                "`--json` lists why; `wealthbraid ops reject-obsolete` rejects them."
+            )
         out.append(f"Unmatched statement lines ({counts['unmatched_lines']}):")
         out.extend(
             f"  {line['id']}  {line['date']}  {line['amount']} {line['commodity']}  {line['description']}"
@@ -212,6 +229,7 @@ def register(app: typer.Typer) -> None:
     ops_app.command("show")(ops_show_command)
     ops_app.command("approve")(ops_approve_command)
     ops_app.command("reject")(ops_reject_command)
+    ops_app.command("reject-obsolete")(ops_reject_obsolete_command)
     note_app.command("add")(note_add_command)
     app.add_typer(ops_app, name="ops")
     app.add_typer(note_app, name="note")

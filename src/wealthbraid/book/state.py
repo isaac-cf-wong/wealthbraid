@@ -331,12 +331,18 @@ class BookState:
             self._correct_line(record, data)
         elif target in self.account_records:
             self._correct_account(record, data)
-        elif target in self.superseded:
-            raise ValidationError(f"stale correction: {target} was already superseded by {self.superseded[target]}")
-        elif target in self.voided:
-            raise ValidationError(f"cannot correct {target}: voided by {self.voided[target]}")
         else:
-            raise ValidationError(f"no current entry, statement line, or account record {target}")
+            raise ValidationError(self._not_current(target))
+
+    def _is_current(self, target: str) -> bool:
+        return target in self.entries or target in self.lines or target in self.account_records
+
+    def _not_current(self, target: str) -> str:
+        if target in self.superseded:
+            return f"stale correction: {target} was already superseded by {self.superseded[target]}"
+        if target in self.voided:
+            return f"cannot correct {target}: voided by {self.voided[target]}"
+        return f"no current entry, statement line, or account record {target}"
 
     def _replace(self, target: str, record: Record, replacement: bool) -> None:
         if replacement:
@@ -598,6 +604,31 @@ class BookState:
         """
         workflow = (RecordKind.OPERATION, RecordKind.DECISION, RecordKind.APPLIED)
         return [r.id for r in self.records[operation.record.seq :] if r.kind not in workflow]
+
+    def obsolete_reasons(self, operation: OperationState) -> list[str]:
+        """Return why an operation can no longer apply, found without applying it.
+
+        Only correction targets are checked: a correction whose target was
+        already voided, superseded, or never existed cannot apply whatever else
+        the book holds, so approving it can only fail. An empty list is not a
+        promise that approval succeeds; approval still re-checks every change.
+
+        Args:
+            operation: The operation.
+
+        Returns:
+            One reason per correction whose target is not a current record.
+
+        """
+        reasons = []
+        for change in operation.data.changes:
+            if change.kind != RecordKind.CORRECTION.value:
+                continue
+            target = change.data.get("target")
+            if not isinstance(target, str) or _is_ref(target) or self._is_current(target):
+                continue
+            reasons.append(self._not_current(target))
+        return reasons
 
     def pending_line_proposals(self) -> dict[str, list[str]]:
         """Map statement line ids to the pending operations proposing entries for them.

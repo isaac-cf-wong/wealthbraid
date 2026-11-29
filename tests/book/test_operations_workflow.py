@@ -11,6 +11,7 @@ from wealthbraid.book.book import Book
 from wealthbraid.book.state import POLICY_ACTOR
 from wealthbraid.engine.money import Commodity
 from wealthbraid.errors import ConflictError, PolicyError, ValidationError
+from wealthbraid.services.review import review_queue
 from wealthbraid.store.records import RecordKind
 
 EUR = Commodity("EUR")
@@ -186,6 +187,86 @@ def test_approval_revalidates_against_current_book(funded_book):
         funded_book.decide(second.id, actor=HUMAN, verdict="approve")
     assert len(funded_book.store.read_records()) == count
     assert funded_book.state().operations[second.id].status == "pending"
+
+
+def _void(book: Book, target: str, reason: str = "duplicate charge"):
+    change = {"kind": "correction", "data": {"target": target, "reason": reason}}
+    return book.propose(actor=AGENT, tool="c", summary="s", changes=[change], reasoning="r", confidence=0.8)
+
+
+def test_correction_of_voided_target_is_reported_obsolete(funded_book):
+    """Once a duplicate void is applied, the other void of the same entry is obsolete; others are not."""
+    target = funded_book.state().sorted_entries()[1].id
+    first, second = _void(funded_book, target), _void(funded_book, target, reason="other wording")
+    unrelated = _propose_entry(funded_book)
+    state = funded_book.state()
+    assert state.obsolete_reasons(state.operations[second.id]) == []
+    (void_id,) = funded_book.decide(first.id, actor=HUMAN, verdict="approve").results
+    state = funded_book.state()
+    assert state.obsolete_reasons(state.operations[second.id]) == [f"cannot correct {target}: voided by {void_id}"]
+    assert state.obsolete_reasons(state.operations[unrelated.id]) == []
+    queue = review_queue(state)
+    assert queue["counts"]["obsolete_operations"] == 1
+    assert {op["id"]: bool(op["obsolete"]) for op in queue["pending_operations"]} == {
+        second.id: True,
+        unrelated.id: False,
+    }
+
+
+def test_correction_of_superseded_target_is_obsolete(funded_book):
+    """A correction aimed at a version another correction replaced names the replacement."""
+    original = funded_book.state().sorted_entries()[1]
+    fixed = entry("2026-02-03", ("Expenses:Food", "45.00"), ("Assets:Bank:Checking", "-45.00"))
+    change = {"kind": "correction", "data": {"target": original.id, "reason": "amount", "replacement": fixed}}
+    stale = _void(funded_book, original.id)
+    applied = funded_book.propose(actor=AGENT, tool="c", summary="s", changes=[change], reasoning="r", confidence=0.8)
+    (fixed_id,) = funded_book.decide(applied.id, actor=HUMAN, verdict="approve").results
+    state = funded_book.state()
+    assert state.obsolete_reasons(state.operations[stale.id]) == [
+        f"stale correction: {original.id} was already superseded by {fixed_id}"
+    ]
+
+
+def test_correction_of_record_produced_in_same_operation_is_not_obsolete(funded_book):
+    """A "$N" target names a record the operation itself produces, so it is never reported."""
+    operation = funded_book.propose(
+        actor=AGENT,
+        tool="c",
+        summary="s",
+        changes=[
+            {"kind": "entry", "data": entry("2026-02-10", ("Expenses:Food", "1"), ("Assets:Bank:Checking", "-1"))},
+            {"kind": "correction", "data": {"target": "$0", "reason": "undo"}},
+        ],
+        reasoning="r",
+        confidence=0.8,
+    )
+    state = funded_book.state()
+    assert state.obsolete_reasons(state.operations[operation.id]) == []
+
+
+def test_reject_obsolete_rejects_only_obsolete_operations_in_one_append(funded_book):
+    """Every obsolete proposal is rejected with its reason; live ones stay pending; agents cannot do it."""
+    target = funded_book.state().sorted_entries()[1].id
+    first, second, third = (_void(funded_book, target) for _ in range(3))
+    unrelated = _propose_entry(funded_book)
+    funded_book.decide(first.id, actor=HUMAN, verdict="approve")
+    with pytest.raises(PolicyError):
+        funded_book.reject_obsolete(actor=AGENT)
+    count = len(funded_book.store.read_records())
+    assert funded_book.reject_obsolete(actor=HUMAN, note="cleanup") == [second.id, third.id]
+    records = funded_book.store.read_records()
+    assert [r.kind for r in records[count:]] == [RecordKind.DECISION, RecordKind.DECISION]
+    assert len({r.recorded_at for r in records[count:]}) == 1
+    state = funded_book.state()
+    for operation_id in (second.id, third.id):
+        decision = state.operations[operation_id].decision
+        assert state.operations[operation_id].status == "rejected"
+        assert decision.actor == HUMAN
+        assert decision.data["note"].startswith(f"cleanup (obsolete: cannot correct {target}: voided by ")
+    assert state.operations[unrelated.id].status == "pending"
+    assert state.issues == []
+    assert funded_book.reject_obsolete(actor=HUMAN) == []
+    assert len(funded_book.store.read_records()) == count + 2
 
 
 def test_change_references_resolve_to_produced_ids(funded_book):

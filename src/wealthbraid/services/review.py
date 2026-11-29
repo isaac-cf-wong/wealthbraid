@@ -2,7 +2,8 @@
 
 The queue gathers, in one place:
 
-* pending operations, lowest confidence first;
+* pending operations, lowest confidence first, each with the reasons it can no
+  longer apply (if any);
 * statement lines no entry accounts for yet, with any pending proposals covering them;
 * reconciliations that never balanced or that later changes invalidated;
 * integrity issues raised while projecting the record log.
@@ -44,6 +45,7 @@ def review_queue(state: BookState) -> dict[str, Any]:
             "low_confidence": op.data.confidence < LOW_CONFIDENCE,
             "changes": len(op.data.changes),
             "stale": bool(state.changed_since(op)),
+            "obsolete": state.obsolete_reasons(op),
         }
         for op in pending
     ]
@@ -67,6 +69,7 @@ def review_queue(state: BookState) -> dict[str, Any]:
         "basis": basis(state),
         "counts": {
             "pending_operations": len(operations),
+            "obsolete_operations": sum(1 for op in operations if op["obsolete"]),
             "unmatched_lines": len(lines),
             "reconciliation_exceptions": len(reconciliations),
             "issues": len(issues),

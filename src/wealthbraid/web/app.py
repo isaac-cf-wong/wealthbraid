@@ -181,6 +181,7 @@ def operation_view(state: BookState, operation: OperationState) -> dict[str, Any
         "changes": [change_view(state, change) for change in operation.data.changes],
         "sensitive": operation.sensitive,
         "stale": bool(state.changed_since(operation)),
+        "obsolete": state.obsolete_reasons(operation) if operation.status == "pending" else [],
         "decision": operation.decision.to_json() if operation.decision else None,
         "results": operation.results,
     }
@@ -313,6 +314,12 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
             )
         # Redirect to the id stored in the book, never to the raw path parameter.
         return RedirectResponse(f"/operations/{operation.id}", status_code=303)
+
+    @app.post("/review/reject-obsolete")
+    def reject_obsolete(request: Request, csrf: str = Form(...)) -> Response:
+        check_write(request, csrf)
+        book.reject_obsolete(actor=actor)
+        return RedirectResponse("/review", status_code=303)
 
     @app.get("/lines", response_class=HTMLResponse)
     def lines(request: Request) -> HTMLResponse:
