@@ -4,6 +4,16 @@
 <h1>Review</h1>
 <p class="lede">Proposals change nothing until you approve them. Lowest confidence first. Approval re-checks each proposal against the book as it is now.</p>
 
+{% if queue.counts.obsolete_operations %}
+<div class="card">
+  <form method="post" action="/review/reject-obsolete">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p><strong>{{ queue.counts.obsolete_operations }} proposal{{ "s" if queue.counts.obsolete_operations != 1 }} can no longer apply</strong>: each corrects a record that is no longer current, so approving it can only fail.</p>
+    <button class="btn danger">Reject all {{ queue.counts.obsolete_operations }} obsolete</button>
+  </form>
+</div>
+{% endif %}
+
 {% if pending %}
   {% for op in pending %}
     {% include "_operation_card.html" %}
