@@ -10,7 +10,7 @@ from conftest import AGENT, HUMAN, StepClock, entry, open_accounts
 from wealthbraid.book.book import Book
 from wealthbraid.book.state import POLICY_ACTOR
 from wealthbraid.engine.money import Commodity
-from wealthbraid.errors import ConflictError, PolicyError, ValidationError
+from wealthbraid.errors import ConflictError, NotFoundError, PolicyError, ValidationError
 from wealthbraid.services.review import review_queue
 from wealthbraid.store.records import RecordKind
 
@@ -267,6 +267,68 @@ def test_reject_obsolete_rejects_only_obsolete_operations_in_one_append(funded_b
     assert state.issues == []
     assert funded_book.reject_obsolete(actor=HUMAN) == []
     assert len(funded_book.store.read_records()) == count + 2
+
+
+def test_approve_many_approves_in_proposal_order_in_one_append(funded_book):
+    """Every listed proposal is applied, in proposal order, by the human, with the shared note."""
+    first = _propose_entry(funded_book)
+    second = _propose_entry(
+        funded_book, data=entry("2026-02-11", ("Expenses:Food", "3.00"), ("Assets:Bank:Checking", "-3.00"))
+    )
+    untouched = _propose_entry(funded_book)
+    before = _checking(funded_book)
+    with pytest.raises(PolicyError):
+        funded_book.approve_many([first.id], actor=AGENT)
+    count = len(funded_book.store.read_records())
+    assert funded_book.approve_many([second.id, first.id, second.id], actor=HUMAN, note="batch") == [
+        first.id,
+        second.id,
+    ]
+    records = funded_book.store.read_records()[count:]
+    assert [r.kind for r in records] == [
+        RecordKind.DECISION, RecordKind.ENTRY, RecordKind.APPLIED,
+        RecordKind.DECISION, RecordKind.ENTRY, RecordKind.APPLIED,
+    ]  # fmt: skip
+    assert [r.data["operation"] for r in records if r.kind == RecordKind.DECISION] == [first.id, second.id]
+    assert len({r.recorded_at for r in records}) == 1
+    state = funded_book.state()
+    for operation_id in (first.id, second.id):
+        assert state.operations[operation_id].status == "applied"
+        assert state.operations[operation_id].decision.actor == HUMAN
+        assert state.operations[operation_id].decision.data["note"] == "batch"
+    assert state.operations[untouched.id].status == "pending"
+    assert _checking(funded_book) == before - Decimal("15.00")
+    assert state.issues == []
+    assert funded_book.approve_many([], actor=HUMAN) == []
+
+
+def test_approve_many_writes_nothing_when_one_proposal_fails(funded_book):
+    """Two voids of one entry each apply alone, but not together: the batch names the second and writes nothing."""
+    target = funded_book.state().sorted_entries()[1].id
+    first, second = _void(funded_book, target), _void(funded_book, target)
+    live = _propose_entry(funded_book)
+    count = len(funded_book.store.read_records())
+    with pytest.raises(
+        ValidationError, match=rf"cannot approve {second.id} \(s\); nothing was approved: cannot correct"
+    ):
+        funded_book.approve_many([live.id, first.id, second.id], actor=HUMAN)
+    assert len(funded_book.store.read_records()) == count
+    assert {op.status for op in funded_book.state().operations.values() if op.id in (first.id, second.id, live.id)} == {
+        "pending"
+    }
+
+
+def test_approve_many_refuses_unknown_or_decided_operations(funded_book):
+    """A missing or already-decided operation refuses the whole batch."""
+    live, decided = _propose_entry(funded_book), _propose_entry(funded_book)
+    funded_book.decide(decided.id, actor=HUMAN, verdict="reject")
+    count = len(funded_book.store.read_records())
+    with pytest.raises(ConflictError, match="already rejected"):
+        funded_book.approve_many([live.id, decided.id], actor=HUMAN)
+    with pytest.raises(NotFoundError):
+        funded_book.approve_many([live.id, "opr_missing"], actor=HUMAN)
+    assert len(funded_book.store.read_records()) == count
+    assert funded_book.state().operations[live.id].status == "pending"
 
 
 def test_change_references_resolve_to_produced_ids(funded_book):

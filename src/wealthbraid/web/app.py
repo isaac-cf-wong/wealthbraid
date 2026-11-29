@@ -24,7 +24,7 @@ import hmac
 import ipaddress
 import secrets
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Form, HTTPException, Request
@@ -261,12 +261,21 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
             },
         )
 
-    @app.get("/review", response_class=HTMLResponse)
-    def review(request: Request) -> HTMLResponse:
+    def review_page(request: Request, *, error: str | None = None, status_code: int = 200) -> HTMLResponse:
         state = book.state()
         queue = review_queue(state)
         pending = [operation_view(state, state.operations[row["id"]]) for row in queue["pending_operations"]]
-        return render(request, "review.html", {"state": state, "queue": queue, "pending": pending})
+        approvable = [op["id"] for op in pending if not op["obsolete"]]
+        return render(
+            request,
+            "review.html",
+            {"state": state, "queue": queue, "pending": pending, "approvable": approvable, "bulk_error": error},
+            status_code=status_code,
+        )
+
+    @app.get("/review", response_class=HTMLResponse)
+    def review(request: Request) -> HTMLResponse:
+        return review_page(request)
 
     @app.get("/operations", response_class=HTMLResponse)
     def operations(request: Request, status: str | None = None) -> HTMLResponse:
@@ -319,6 +328,22 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
     def reject_obsolete(request: Request, csrf: str = Form(...)) -> Response:
         check_write(request, csrf)
         book.reject_obsolete(actor=actor)
+        return RedirectResponse("/review", status_code=303)
+
+    @app.post("/review/approve-all")
+    def approve_all(
+        request: Request,
+        operation: Annotated[list[str] | None, Form()] = None,
+        note: str = Form(""),
+        csrf: str = Form(...),
+    ) -> Response:
+        # Approve the operations the page listed, never whatever is pending now:
+        # a proposal that arrived after the page loaded has not been seen.
+        check_write(request, csrf)
+        try:
+            book.approve_many(operation or [], actor=actor, note=note.strip() or None)
+        except WealthbraidError as exc:
+            return review_page(request, error=str(exc), status_code=409)
         return RedirectResponse("/review", status_code=303)
 
     @app.get("/lines", response_class=HTMLResponse)

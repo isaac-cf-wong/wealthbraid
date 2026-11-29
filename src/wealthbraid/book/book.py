@@ -250,6 +250,62 @@ class Book:
             staged.commit()
         return self._operation(operation_id)
 
+    def approve_many(self, operation_ids: Sequence[str], *, actor: str, note: str | None = None) -> list[str]:
+        """Approve several pending operations together, or none of them.
+
+        The operations are approved in proposal order, each checked against the
+        book as the earlier ones leave it, so two proposals that make the same
+        change cannot both pass. If any one fails, nothing is written. All
+        decisions are written in one append.
+
+        Args:
+            operation_ids: The operations to approve; duplicates are ignored.
+            actor: The deciding human.
+            note: An optional note recorded on every decision.
+
+        Returns:
+            The ids of the approved operations, in proposal order.
+
+        Raises:
+            PolicyError: If the actor is not a human.
+            NotFoundError: If an operation does not exist.
+            ConflictError: If an operation was already decided.
+            ValidationError: If an operation no longer applies to the book.
+
+        """
+        _check_decider(actor)
+        with self.store.lock():
+            state = self._writable_state()
+            operations = []
+            for operation_id in dict.fromkeys(operation_ids):
+                operation = state.operations.get(operation_id)
+                if operation is None:
+                    raise NotFoundError(f"operation not found: {operation_id}")
+                if operation.status != "pending":
+                    raise ConflictError(f"operation {operation_id} is already {operation.status}")
+                operations.append(operation)
+            if not operations:
+                return []
+            operations.sort(key=lambda op: op.record.seq)
+            staged = self.store.begin()
+            for operation in operations:
+                start = len(staged.records)
+                self._stage_decision(
+                    staged,
+                    op_record=operation.record,
+                    operation=operation.data,
+                    actor=actor,
+                    verdict="approve",
+                    note=note,
+                )
+                self._check(
+                    state,
+                    staged.records[start:],
+                    f"cannot approve {operation.id} ({operation.data.summary}); nothing was approved",
+                )
+            staged.commit()
+        return [operation.id for operation in operations]
+
     def reject_obsolete(self, *, actor: str, note: str | None = None) -> list[str]:
         """Reject every pending operation that can no longer apply.
 
