@@ -126,10 +126,9 @@ propose ──► operation (pending) ──► decision: approve ──► prod
    because another proposal already matched the same statement line, nothing is
    written. The review queue marks a pending operation as obsolete when it
    corrects a record that is no longer current (already voided or superseded),
-   since approving it can only fail. `wealthbraid ops reject-obsolete`
-   and the review page reject every such operation in one append. This check is
-   cheap and covers correction targets only; approval still re-checks
-   everything.
+   since approving it can only fail. `wealthbraid ops reject-obsolete` and the
+   review page reject every such operation in one append. This check is cheap
+   and covers correction targets only; approval still re-checks everything.
 3. **Apply.** The decision, the produced records, and the `applied` marker are
    appended together. Each produced record names its operation, and the
    projection checks that it matches the proposed change exactly.
