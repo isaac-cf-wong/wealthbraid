@@ -99,6 +99,69 @@ def test_review_flags_obsolete_proposals_and_rejects_them_in_bulk(client, funded
     assert "obsolete" not in client.get("/review").text
 
 
+def _ids(html: str) -> list[str]:
+    return re.findall(r'name="operation" value="([^"]+)"', html)
+
+
+def test_review_approves_all_listed_proposals_but_not_later_ones(client, funded_book):
+    target = funded_book.state().sorted_entries()[1].id
+    void = {"kind": "correction", "data": {"target": target, "reason": "duplicate"}}
+    first, stale = (
+        funded_book.propose(actor=AGENT, tool="c", summary="s", changes=[void], reasoning="r", confidence=0.8)
+        for _ in range(2)
+    )
+    funded_book.decide(first.id, actor="human:alice", verdict="approve")
+    shown = [_pending(funded_book), _pending(funded_book)]
+
+    page = client.get("/review")
+    assert "Approve all 2" in page.text
+    assert _ids(page.text) == [op.id for op in shown]
+    late = _pending(funded_book)
+
+    refused = client.post(
+        "/review/approve-all", data={"csrf": "wrong", "operation": _ids(page.text)}, headers={"origin": BASE}
+    )
+    assert refused.status_code == 403
+    assert funded_book.state().operations[shown[0].id].status == "pending"
+
+    response = client.post(
+        "/review/approve-all",
+        data={"csrf": _token(page.text), "operation": _ids(page.text), "note": " ok "},
+        headers={"origin": BASE},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    state = funded_book.state()
+    for op in shown:
+        assert state.operations[op.id].status == "applied"
+        assert state.operations[op.id].decision.actor == "human:alice"
+        assert state.operations[op.id].decision.data["note"] == "ok"
+    assert state.operations[late.id].status == "pending"
+    assert state.operations[stale.id].status == "pending"
+    assert "Approve all" not in client.get("/review").text
+
+
+def test_review_approve_all_reports_failure_and_approves_nothing(client, funded_book):
+    target = funded_book.state().sorted_entries()[1].id
+    void = {"kind": "correction", "data": {"target": target, "reason": "duplicate"}}
+    first, second = (
+        funded_book.propose(actor=AGENT, tool="c", summary="s", changes=[void], reasoning="r", confidence=0.8)
+        for _ in range(2)
+    )
+    page = client.get("/review")
+    assert _ids(page.text) == [first.id, second.id]
+    response = client.post(
+        "/review/approve-all",
+        data={"csrf": _token(page.text), "operation": _ids(page.text)},
+        headers={"origin": BASE},
+    )
+    assert response.status_code == 409
+    assert f"cannot approve {second.id} (s); nothing was approved" in response.text
+    state = funded_book.state()
+    assert state.operations[first.id].status == "pending"
+    assert state.operations[second.id].status == "pending"
+
+
 def test_write_without_token_or_from_other_origin_is_refused(client, funded_book):
     operation = _pending(funded_book)
     token = _token(client.get("/review").text)

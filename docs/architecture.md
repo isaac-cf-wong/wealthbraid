@@ -129,6 +129,10 @@ propose ──► operation (pending) ──► decision: approve ──► prod
    since approving it can only fail. `wealthbraid ops reject-obsolete` and the
    review page reject every such operation in one append. This check is cheap
    and covers correction targets only; approval still re-checks everything.
+   The review page can also approve every proposal it lists in one append.
+   They are approved in proposal order, each checked against the book as the
+   earlier ones leave it, and if any one fails nothing is written. Only the
+   proposals the page showed are approved, never ones that arrived later.
 3. **Apply.** The decision, the produced records, and the `applied` marker are
    appended together. Each produced record names its operation, and the
    projection checks that it matches the proposed change exactly.

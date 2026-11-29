@@ -14,6 +14,21 @@
 </div>
 {% endif %}
 
+{% if bulk_error %}<div class="error-box" role="alert">{{ bulk_error }}</div>{% endif %}
+
+{% if approvable|length > 1 %}
+<div class="card">
+  <form method="post" action="/review/approve-all">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for id in approvable %}<input type="hidden" name="operation" value="{{ id }}">{% endfor %}
+    <p><strong>Approve all {{ approvable|length }} proposals listed below</strong>{% if queue.counts.obsolete_operations %}, except the obsolete ones{% endif %}. They are approved in the order they were proposed, and if any one no longer applies, none is approved. Proposals that arrive after this page loaded are not included.</p>
+    <p><label><input type="checkbox" required> I have reviewed every proposal on this page</label></p>
+    <input type="text" name="note" placeholder="Note (optional)" aria-label="Note for every decision">
+    <button class="btn primary">Approve all {{ approvable|length }}</button>
+  </form>
+</div>
+{% endif %}
+
 {% if pending %}
   {% for op in pending %}
     {% include "_operation_card.html" %}
