@@ -24,7 +24,7 @@ import hmac
 import ipaddress
 import secrets
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Form, HTTPException, Request
@@ -332,13 +332,16 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
 
     @app.post("/review/approve-all")
     def approve_all(
-        request: Request, operation: list[str] = Form(default=[]), note: str = Form(""), csrf: str = Form(...)
+        request: Request,
+        operation: Annotated[list[str] | None, Form()] = None,
+        note: str = Form(""),
+        csrf: str = Form(...),
     ) -> Response:
         # Approve the operations the page listed, never whatever is pending now:
         # a proposal that arrived after the page loaded has not been seen.
         check_write(request, csrf)
         try:
-            book.approve_many(operation, actor=actor, note=note.strip() or None)
+            book.approve_many(operation or [], actor=actor, note=note.strip() or None)
         except WealthbraidError as exc:
             return review_page(request, error=str(exc), status_code=409)
         return RedirectResponse("/review", status_code=303)
