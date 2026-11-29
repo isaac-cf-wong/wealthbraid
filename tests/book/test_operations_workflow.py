@@ -272,13 +272,18 @@ def test_reject_obsolete_rejects_only_obsolete_operations_in_one_append(funded_b
 def test_approve_many_approves_in_proposal_order_in_one_append(funded_book):
     """Every listed proposal is applied, in proposal order, by the human, with the shared note."""
     first = _propose_entry(funded_book)
-    second = _propose_entry(funded_book, data=entry("2026-02-11", ("Expenses:Food", "3.00"), ("Assets:Bank:Checking", "-3.00")))
+    second = _propose_entry(
+        funded_book, data=entry("2026-02-11", ("Expenses:Food", "3.00"), ("Assets:Bank:Checking", "-3.00"))
+    )
     untouched = _propose_entry(funded_book)
     before = _checking(funded_book)
     with pytest.raises(PolicyError):
         funded_book.approve_many([first.id], actor=AGENT)
     count = len(funded_book.store.read_records())
-    assert funded_book.approve_many([second.id, first.id, second.id], actor=HUMAN, note="batch") == [first.id, second.id]
+    assert funded_book.approve_many([second.id, first.id, second.id], actor=HUMAN, note="batch") == [
+        first.id,
+        second.id,
+    ]
     records = funded_book.store.read_records()[count:]
     assert [r.kind for r in records] == [
         RecordKind.DECISION, RecordKind.ENTRY, RecordKind.APPLIED,
@@ -303,7 +308,9 @@ def test_approve_many_writes_nothing_when_one_proposal_fails(funded_book):
     first, second = _void(funded_book, target), _void(funded_book, target)
     live = _propose_entry(funded_book)
     count = len(funded_book.store.read_records())
-    with pytest.raises(ValidationError, match=rf"cannot approve {second.id} \(s\); nothing was approved: cannot correct"):
+    with pytest.raises(
+        ValidationError, match=rf"cannot approve {second.id} \(s\); nothing was approved: cannot correct"
+    ):
         funded_book.approve_many([live.id, first.id, second.id], actor=HUMAN)
     assert len(funded_book.store.read_records()) == count
     assert {op.status for op in funded_book.state().operations.values() if op.id in (first.id, second.id, live.id)} == {

@@ -291,7 +291,12 @@ class Book:
             for operation in operations:
                 start = len(staged.records)
                 self._stage_decision(
-                    staged, op_record=operation.record, operation=operation.data, actor=actor, verdict="approve", note=note
+                    staged,
+                    op_record=operation.record,
+                    operation=operation.data,
+                    actor=actor,
+                    verdict="approve",
+                    note=note,
                 )
                 self._check(
                     state,
