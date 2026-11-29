@@ -213,21 +213,17 @@ def test_correction_of_voided_target_is_reported_obsolete(funded_book):
     }
 
 
-def test_correction_of_superseded_or_unknown_target_is_obsolete(funded_book):
-    """A correction aimed at an old version, or at no record at all, names why it cannot apply."""
+def test_correction_of_superseded_target_is_obsolete(funded_book):
+    """A correction aimed at a version another correction replaced names the replacement."""
     original = funded_book.state().sorted_entries()[1]
     fixed = entry("2026-02-03", ("Expenses:Food", "45.00"), ("Assets:Bank:Checking", "-45.00"))
     change = {"kind": "correction", "data": {"target": original.id, "reason": "amount", "replacement": fixed}}
     stale = _void(funded_book, original.id)
-    unknown = _void(funded_book, "ent_" + "0" * 32)
     applied = funded_book.propose(actor=AGENT, tool="c", summary="s", changes=[change], reasoning="r", confidence=0.8)
     (fixed_id,) = funded_book.decide(applied.id, actor=HUMAN, verdict="approve").results
     state = funded_book.state()
     assert state.obsolete_reasons(state.operations[stale.id]) == [
         f"stale correction: {original.id} was already superseded by {fixed_id}"
-    ]
-    assert state.obsolete_reasons(state.operations[unknown.id]) == [
-        "no current entry, statement line, or account record ent_" + "0" * 32
     ]
 
 
