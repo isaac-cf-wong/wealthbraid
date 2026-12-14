@@ -36,7 +36,7 @@ repos:
             exclude: ^src/wealthbraid/web/static/htmx\.min\.js$
 
     - repo: https://github.com/rbubley/mirrors-prettier
-      rev: v3.10.2
+      rev: v3.10.3
       hooks:
           - id: prettier
 
@@ -54,12 +54,12 @@ repos:
           - id: actionlint
 
     - repo: https://github.com/astral-sh/uv-pre-commit
-      rev: 0.13.0
+      rev: 0.13.15
       hooks:
           # Update the uv lockfile
           - id: uv-lock
 
     - repo: https://github.com/betterleaks/betterleaks
-      rev: v1.10.1
+      rev: v2.0.0-rc.21
       hooks:
           - id: betterleaks
