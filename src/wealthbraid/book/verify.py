@@ -6,8 +6,8 @@ Verification rebuilds everything from the files on disk and checks that:
 * sequence numbers are consecutive and each ``prev`` links to the record before it;
 * the head anchor names the last record, so records deleted from the end of
   the log are noticed, and no unexpected files sit under ``records/``;
-* every evidence blob exists and still hashes to its recorded digest, and no
-  blob is stored without an evidence record;
+* every evidence blob exists and still hashes to its recorded digest, and every
+  other file under ``evidence/`` has the bytes of a recorded document;
 * the projection raises no invariant issues (balancing, accounts, provenance);
 * no operation was approved without its changes being applied.
 """
@@ -15,7 +15,9 @@ Verification rebuilds everything from the files on disk and checks that:
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from wealthbraid.book.book import Book
 from wealthbraid.book.state import BookState
@@ -115,6 +117,29 @@ def _verify_anchor(book: Book, records: list[Record]) -> list[Problem]:
     return []
 
 
+def _files_under(root: Path) -> Iterator[Path]:
+    """Yield every file under a folder, also those behind links, visiting each real folder once."""
+
+    def fail(error: OSError) -> None:
+        # A folder that cannot be read must not pass as checked.
+        raise error
+
+    if not root.is_dir():
+        return
+    seen: set[Path] = set()
+    for folder, subfolders, names in root.walk(on_error=fail, follow_symlinks=True):
+        real = folder.resolve()
+        if real in seen:
+            subfolders.clear()
+            continue
+        seen.add(real)
+        subfolders.sort()
+        for name in sorted(names):
+            path = folder / name
+            if path.is_file():
+                yield path
+
+
 def verify_book(book: Book) -> VerifyReport:
     """Run every check against a book.
 
@@ -152,8 +177,10 @@ def verify_book(book: Book) -> VerifyReport:
         Problem("ledger", issue.record, issue.message) for issue in state.issues if issue not in integrity
     )
 
+    checked = set()
     for record_id, evidence in state.evidence.items():
         path = book.store.evidence_path(evidence.sha256)
+        checked.add(path.resolve())
         if not path.is_file():
             report.problems.append(Problem("evidence", record_id, f"blob missing: {path.relative_to(book.root)}"))
         elif hashlib.sha256(path.read_bytes()).hexdigest() != evidence.sha256:
@@ -167,13 +194,13 @@ def verify_book(book: Book) -> VerifyReport:
         if change.kind == "evidence"
     }
     known = set(state.evidence_by_sha) | proposed
-    blobs = book.store.evidence_dir / "sha256"
-    if blobs.is_dir():
-        for path in sorted(blobs.rglob("*")):
-            if path.is_file() and path.name not in known:
-                report.problems.append(
-                    Problem("evidence", None, f"blob without an evidence record: {path.relative_to(book.root)}")
-                )
+    for path in _files_under(book.store.evidence_dir):
+        if path.resolve() in checked:
+            continue
+        if hashlib.sha256(path.read_bytes()).hexdigest() not in known:
+            report.problems.append(
+                Problem("evidence", None, f"file without an evidence record: {path.relative_to(book.root)}")
+            )
 
     for operation in state.operations.values():
         if operation.status == "approved":

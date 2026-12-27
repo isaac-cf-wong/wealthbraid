@@ -394,6 +394,39 @@ def test_verify_exit_code_on_tampering(cli_book):
     assert json.loads(result.stdout)["ok"] is False
 
 
+def test_verify_distinguishes_changed_missing_and_unrecorded_evidence(cli_book, tmp_path):
+    """``verify`` exits 5 when evidence/ and the evidence records disagree, and says how."""
+    document = tmp_path / "statement.pdf"
+    document.write_bytes(b"%PDF-1.4 original")
+    ok_json(wb(cli_book, *HUMAN, "evidence", "add", str(document), "--json"))
+    (blob,) = [path for path in (cli_book / "evidence").rglob("*") if path.is_file()]
+
+    def problems(exit_code: int) -> list[tuple[bool, str]]:
+        result = wb(cli_book, "verify", "--json")
+        assert result.exit_code == exit_code, result.output
+        found = json.loads(result.stdout)["problems"]
+        assert {p["check"] for p in found} <= {"evidence"}
+        return [(p["record"] is not None, p["message"]) for p in found]
+
+    name = blob.relative_to(cli_book)
+    assert problems(0) == []
+
+    blob.chmod(0o644)
+    blob.write_bytes(b"%PDF-1.4 replaced")
+    assert problems(5) == [(True, "blob content does not match its digest")]
+
+    blob.unlink()
+    assert problems(5) == [(True, f"blob missing: {name}")]
+
+    loose = cli_book / "evidence" / "loose.pdf"
+    loose.write_bytes(b"%PDF-1.4 never added")
+    unrecorded = (False, f"file without an evidence record: {loose.relative_to(cli_book)}")
+    assert problems(5) == [(True, f"blob missing: {name}"), unrecorded]
+
+    blob.write_bytes(document.read_bytes())
+    assert problems(5) == [unrecorded]
+
+
 def test_schema_outputs_json_schema():
     result = runner.invoke(app, ["schema", "operation"])
     schema = json.loads(result.stdout)
