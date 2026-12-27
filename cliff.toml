@@ -73,8 +73,11 @@ require_conventional = false
 split_commits = false
 # An array of regex based parsers to modify commit messages prior to further processing.
 commit_preprocessors = [
-  # Replace issue numbers with link templates to be updated in `changelog.postprocessors`.
-  { pattern = '\((\w+\s)?#([0-9]+)\)', replace = "([#${2}](<REPO>/issues/${2}))" },
+  # Turn references into links; `changelog.postprocessors` fills in <REPO>.
+  # A bare "(#12)" is the pull request number that a squash merge adds to the title.
+  { pattern = '\(#([0-9]+)\)', replace = "([#${1}](<REPO>/pull/${1}))" },
+  # With a word before it, as in "(fixes #12)", it is an issue.
+  { pattern = '\((\w+) #([0-9]+)\)', replace = "(${1} [#${2}](<REPO>/issues/${2}))" },
   # Check spelling of the commit message using https://github.com/crate-ci/typos.
   # If the spelling is incorrect, it will be fixed automatically.
   # { pattern = '.*', replace_command = 'typos --write-changes -' },
