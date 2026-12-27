@@ -307,6 +307,20 @@ def test_orphan_evidence_blob_is_reported(funded_book):
     assert digest in problems[0].message
 
 
+def test_evidence_files_are_matched_by_content_not_by_name(funded_book):
+    """A copy of a recorded document passes; other bytes under a recorded digest's name do not."""
+    evidence_id, _ = funded_book.add_evidence(b"statement", filename="s.csv", actor=AGENT)
+    digest = funded_book.state().evidence[evidence_id].sha256
+    (funded_book.store.evidence_dir / "copy.csv").write_bytes(b"statement")
+    (funded_book.root / "notes.txt").write_text("outside evidence/")
+    assert verify_book(funded_book).ok
+    impostor = funded_book.store.evidence_dir / digest
+    impostor.write_bytes(b"something else")
+    (problem,) = verify_book(funded_book).problems
+    assert (problem.check, problem.record) == ("evidence", None)
+    assert problem.message == f"file without an evidence record: {impostor.relative_to(funded_book.root)}"
+
+
 def test_each_integrity_problem_is_reported_once(funded_book):
     _rewrite(funded_book, lambda lines: [line.replace('"45.20"', '"4.20"') for line in lines])
     problems = verify_book(funded_book).problems

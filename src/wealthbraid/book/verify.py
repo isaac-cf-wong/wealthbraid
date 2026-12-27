@@ -6,8 +6,8 @@ Verification rebuilds everything from the files on disk and checks that:
 * sequence numbers are consecutive and each ``prev`` links to the record before it;
 * the head anchor names the last record, so records deleted from the end of
   the log are noticed, and no unexpected files sit under ``records/``;
-* every evidence blob exists and still hashes to its recorded digest, and no
-  blob is stored without an evidence record;
+* every evidence blob exists and still hashes to its recorded digest, and every
+  other file under ``evidence/`` has the bytes of a recorded document;
 * the projection raises no invariant issues (balancing, accounts, provenance);
 * no operation was approved without its changes being applied.
 """
@@ -152,8 +152,10 @@ def verify_book(book: Book) -> VerifyReport:
         Problem("ledger", issue.record, issue.message) for issue in state.issues if issue not in integrity
     )
 
+    checked = set()
     for record_id, evidence in state.evidence.items():
         path = book.store.evidence_path(evidence.sha256)
+        checked.add(path)
         if not path.is_file():
             report.problems.append(Problem("evidence", record_id, f"blob missing: {path.relative_to(book.root)}"))
         elif hashlib.sha256(path.read_bytes()).hexdigest() != evidence.sha256:
@@ -167,13 +169,13 @@ def verify_book(book: Book) -> VerifyReport:
         if change.kind == "evidence"
     }
     known = set(state.evidence_by_sha) | proposed
-    blobs = book.store.evidence_dir / "sha256"
-    if blobs.is_dir():
-        for path in sorted(blobs.rglob("*")):
-            if path.is_file() and path.name not in known:
-                report.problems.append(
-                    Problem("evidence", None, f"blob without an evidence record: {path.relative_to(book.root)}")
-                )
+    for path in sorted(book.store.evidence_dir.rglob("*")):
+        if path in checked or not path.is_file():
+            continue
+        if hashlib.sha256(path.read_bytes()).hexdigest() not in known:
+            report.problems.append(
+                Problem("evidence", None, f"file without an evidence record: {path.relative_to(book.root)}")
+            )
 
     for operation in state.operations.values():
         if operation.status == "approved":
