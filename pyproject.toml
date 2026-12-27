@@ -1,5 +1,9 @@
 [build-system]
-requires = ["setuptools>=84.2.1", "setuptools-scm>=10.3.4", "setuptools-rust>=1.14.0"]
+requires = [
+  "setuptools>=84.2.1",
+  "setuptools-scm>=10.3.4",
+  "setuptools-rust>=1.14.0",
+]
 build-backend = "setuptools.build_meta"
 
 [project]
