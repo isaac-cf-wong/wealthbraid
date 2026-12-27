@@ -4,5 +4,11 @@
 //! package, which is the API that users import.
 
 pub mod canonical;
+pub mod json;
+mod lock;
+pub mod record;
+pub mod store;
 
-pub use canonical::{Value, record_id};
+pub use canonical::{MAX_DEPTH, Value, record_id};
+pub use record::{Kind, Record};
+pub use store::Store;

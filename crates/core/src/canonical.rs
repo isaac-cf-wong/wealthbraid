@@ -12,6 +12,11 @@ use sha2::{Digest, Sha256};
 /// plausible personal ledger and still short enough to type.
 const ID_HEX_LENGTH: usize = 32;
 
+/// Values nested deeper than this are refused, both when read and when written. Without a limit they
+/// would overflow the stack and end the process. No record comes near it, and it holds even on a
+/// 256 KB stack.
+pub const MAX_DEPTH: usize = 200;
+
 /// A JSON value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {

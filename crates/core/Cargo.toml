@@ -1,6 +1,6 @@
 [package]
 name = "wealthbraid-core"
-description = "The wealthbraid ledger core: no Python and no I/O of its own"
+description = "The wealthbraid ledger core: its logic and its files, without Python"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,14 @@ publish.workspace = true
 
 [dependencies]
 sha2.workspace = true
+
+# Safe interfaces to the system calls that the standard library lacks: fsync, and asking whether the
+# process that holds a lock still exists.
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winsafe.workspace = true
 
 [lints]
 workspace = true
