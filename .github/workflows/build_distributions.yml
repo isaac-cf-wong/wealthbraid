@@ -70,6 +70,7 @@ jobs:
         name: wheel (${{ matrix.os }})
         needs: sdist
         strategy:
+            fail-fast: false
             matrix:
                 os:
                     - ubuntu-latest
