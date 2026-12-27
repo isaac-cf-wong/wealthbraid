@@ -1,0 +1,31 @@
+[workspace]
+members = ["crates/core", "crates/python"]
+resolver = "3"
+
+[workspace.package]
+# The distribution's version comes from the git tag; these crates are not published.
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+authors = ["Isaac C. F. Wong"]
+license = "BSD-3-Clause"
+repository = "https://github.com/isaac-cf-wong/wealthbraid"
+publish = false
+
+[workspace.dependencies]
+pyo3 = { version = "0.30.1", features = ["abi3-py313"] }
+sha2 = "0.11.3"
+wealthbraid-core = { path = "crates/core" }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1

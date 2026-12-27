@@ -1,6 +1,6 @@
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
-build-backend = "hatchling.build"
+requires = ["setuptools>=80", "setuptools-scm>=8", "setuptools-rust>=1.12"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "wealthbraid"
@@ -41,7 +41,7 @@ dev = [
   "httpx>=0.29.0",
 ]
 docs = ["zensical>=0.1.7", "mkdocstrings-python>=2.0.12"]
-build = ["hatch>=1.18.2"]
+build = ["setuptools-scm>=10.3.4"]
 release = ["git-cliff>=2.14.2"]
 
 [project.scripts]
@@ -64,11 +64,45 @@ lock = "minimal"
 # and let Renovate keep them at latest, e.g.:
 # exclude = ["my-sibling-package"]
 
-[tool.hatch.version]
-source = "vcs"
+[tool.setuptools_scm]
+# The version is the git tag. An empty table is enough to turn this on.
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/wealthbraid"]
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+wealthbraid = ["*.pyi", "web/static/*", "web/templates/*"]
+
+[[tool.setuptools-rust.ext-modules]]
+target = "wealthbraid._core"
+path = "crates/python/Cargo.toml"
+args = ["--locked"]
+debug = false
+
+[tool.uv]
+# Rebuild the editable install when the Rust sources change, not only when this file does.
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "setup.py" },
+  { file = "Cargo.toml" },
+  { file = "Cargo.lock" },
+  { file = "crates/**/*.rs" },
+  { file = "crates/**/Cargo.toml" },
+  { git = { commit = true, tags = true } },
+]
+
+# The first Python builds one stable-ABI wheel, and the others reuse and test it.
+[tool.cibuildwheel]
+build = ["cp313-*", "cp314-*", "cp315-*"]
+skip = ["*-musllinux*"]
+archs = ["auto64"]
+test-command = "python {project}/tests/smoke_test.py"
+# Named here so that rustup does not install the lint tools listed in rust-toolchain.toml.
+environment = { RUSTUP_TOOLCHAIN = "stable" }
+
+[tool.cibuildwheel.linux]
+before-all = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal"
+environment = { PATH = "$HOME/.cargo/bin:$PATH", RUSTUP_TOOLCHAIN = "stable" }
 
 [tool.coverage.run]
 branch = true

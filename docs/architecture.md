@@ -21,7 +21,13 @@ wealthbraid.book       Book facade (propose / decide), schemas, projection, veri
 wealthbraid.store      record envelopes, canonical JSON, append-only log, evidence blobs
 wealthbraid.engine     pure double-entry engine: Decimal amounts, accounts,
                        balancing, inventories, prices (no I/O, stdlib only)
+        │
+wealthbraid._core      compiled Rust core: canonical JSON and record ids
 ```
+
+The Rust sources are in `crates/`. `crates/core` holds the logic and knows
+nothing about Python; `crates/python` exposes it as `wealthbraid._core`. That
+module is internal: import the Python packages, which are the API.
 
 The engine is pure and has no knowledge of files or JSON. The store only
 appends. `BookState` is a pure fold over records. Only `Book.propose` and

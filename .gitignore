@@ -139,3 +139,6 @@ node_modules/
 
 # CodeGraph local index
 .codegraph/
+
+# Rust build output
+/target/

@@ -12,17 +12,14 @@ identifier, which :func:`wealthbraid.book.verify.verify_book` detects.
 from __future__ import annotations
 
 import enum
-import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-SCHEMA_VERSION = 1
+from wealthbraid import _core
 
-# 128 bits of the digest: collision-safe for any plausible personal ledger while
-# keeping identifiers short enough to type.
-_ID_HEX_LENGTH = 32
+SCHEMA_VERSION = 1
 
 
 class RecordKind(enum.Enum):
@@ -84,7 +81,7 @@ def canonical_json(value: Any) -> str:
         The canonical JSON text.
 
     """
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return _core.canonical_json(value)
 
 
 def compute_id(kind: RecordKind, body: Mapping[str, Any]) -> str:
@@ -98,8 +95,7 @@ def compute_id(kind: RecordKind, body: Mapping[str, Any]) -> str:
         An identifier such as ``"ent_3f2a…"``.
 
     """
-    digest = hashlib.sha256(canonical_json(body).encode("utf-8")).hexdigest()
-    return f"{kind.prefix}_{digest[:_ID_HEX_LENGTH]}"
+    return _core.record_id(kind.prefix, body)
 
 
 @dataclass(frozen=True)
