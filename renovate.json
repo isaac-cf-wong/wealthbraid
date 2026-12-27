@@ -49,6 +49,14 @@
             "automergeStrategy": "squash"
         },
         {
+            "matchManagers": ["cargo"],
+            "groupName": "rust dependencies",
+            "minimumReleaseAge": "3 days",
+            "automerge": true,
+            "automergeType": "pr",
+            "automergeStrategy": "squash"
+        },
+        {
             "matchManagers": ["github-actions"],
             "groupName": "github actions",
             "schedule": ["every weekend"],

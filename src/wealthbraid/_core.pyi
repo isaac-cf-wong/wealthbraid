@@ -1,0 +1,6 @@
+"""The compiled core of wealthbraid (built from ``crates/``). Import the Python modules instead."""
+
+from typing import Any
+
+def canonical_json(value: Any) -> str: ...
+def record_id(prefix: str, body: Any) -> str: ...

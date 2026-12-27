@@ -1,0 +1,107 @@
+name: Build Distributions
+
+# Builds the source distribution and one wheel per platform, and runs the smoke
+# test on each wheel on its own platform. Publishes nothing: the publishing
+# workflows call this one and take its artifacts.
+on:
+    pull_request:
+        branches: [main]
+        paths:
+            - 'Cargo.*'
+            - 'crates/**'
+            - 'pyproject.toml'
+            - 'tests/smoke_test.py'
+            - '.github/workflows/build_distributions.yml'
+    workflow_call:
+        inputs:
+            ref:
+                description: 'Tag or commit to build'
+                required: true
+                type: string
+            strip-local-version:
+                description: 'Drop the +local part, which package indexes refuse'
+                required: false
+                default: false
+                type: boolean
+
+permissions:
+    contents: read
+
+jobs:
+    sdist:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  ref: ${{ inputs.ref || github.sha }}
+                  fetch-depth: 0
+
+            - name: Install uv
+              uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+              with:
+                  python-version: '3.13'
+
+            - name: Install Rust
+              uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+              with:
+                  toolchain: stable
+
+            - name: Drop the local part of the version
+              if: inputs.strip-local-version
+              run: |
+                  VERSION=$(uv run --frozen --only-group build python -m setuptools_scm)
+                  echo "SETUPTOOLS_SCM_PRETEND_VERSION_FOR_WEALTHBRAID=${VERSION%%+*}" >> "$GITHUB_ENV"
+
+            - name: Build source distribution
+              run: uv build --sdist
+
+            - name: Smoke test
+              run:
+                  uv run --isolated --no-project --with dist/*.tar.gz
+                  tests/smoke_test.py
+
+            - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+              with:
+                  name: distribution-sdist
+                  path: dist/*.tar.gz
+
+    wheels:
+        name: wheel (${{ matrix.os }})
+        needs: sdist
+        strategy:
+            matrix:
+                os:
+                    - ubuntu-latest
+                    - ubuntu-24.04-arm
+                    - macos-latest
+                    - macos-15-intel
+                    - windows-latest
+        runs-on: ${{ matrix.os }}
+        steps:
+            - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+              with:
+                  name: distribution-sdist
+                  path: sdist
+
+            - name: Install Rust
+              uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+              with:
+                  toolchain: stable
+
+            # Built from the source distribution, so the version needs no git
+            # history and the source distribution is known to be complete.
+            - name: Find the source distribution
+              id: sdist
+              shell: bash
+              run: echo "path=$(ls sdist/*.tar.gz)" >> "$GITHUB_OUTPUT"
+
+            - name: Build and test the wheel
+              uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
+              with:
+                  package-dir: ${{ steps.sdist.outputs.path }}
+                  output-dir: dist
+
+            - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+              with:
+                  name: distribution-wheel-${{ matrix.os }}
+                  path: dist/*.whl

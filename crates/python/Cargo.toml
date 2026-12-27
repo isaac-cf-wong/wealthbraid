@@ -1,0 +1,24 @@
+[package]
+name = "wealthbraid-python"
+description = "Python bindings for the wealthbraid ledger core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "_core"
+crate-type = ["cdylib"]
+# There is no Python to link against in `cargo test`; the bindings are tested from pytest.
+test = false
+doctest = false
+
+[dependencies]
+pyo3.workspace = true
+wealthbraid-core.workspace = true
+
+[lints]
+workspace = true

@@ -36,7 +36,7 @@ can be traced back to the evidence, the reasoning, and the decision behind it.
 
 ```bash
 uv tool install wealthbraid      # or: pip install wealthbraid
-# from a checkout:
+# from a checkout (needs a Rust toolchain):
 uv sync && uv run wealthbraid --help
 ```
 
@@ -96,10 +96,15 @@ design.
 
 ## Development
 
+Working from a checkout needs a [Rust toolchain](https://rustup.rs), since part
+of the package is compiled. The published wheels don't.
+
 ```bash
-uv sync
+uv sync                          # builds the Rust core too
 uv run pytest
 uv run ruff check src tests && uv run ruff format --check src tests
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all --check
 ```
 
 ## License

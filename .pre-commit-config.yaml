@@ -1,3 +1,8 @@
+ci:
+    # pre-commit.ci does not install a Rust toolchain. GitHub Actions runs the
+    # same Cargo checks; these hooks run locally, where cargo exists.
+    skip: [fmt, cargo-check, clippy]
+
 repos:
     - repo: https://github.com/pre-commit/pre-commit-hooks
       rev: v6.0.0
@@ -21,6 +26,20 @@ repos:
           - id: ruff
             args: [--fix, --config=pyproject.toml]
           - id: ruff-format
+
+    - repo: https://github.com/doublify/pre-commit-rust
+      rev: v1.0
+      hooks:
+          - id: fmt
+            args: [--all]
+            pass_filenames: false
+          - id: cargo-check
+            args: [--workspace]
+            pass_filenames: false
+          - id: clippy
+            args:
+                [--workspace, --all-targets, --all-features, --, -D, warnings]
+            pass_filenames: false
 
     - repo: https://github.com/ComPWA/taplo-pre-commit
       rev: v0.9.3

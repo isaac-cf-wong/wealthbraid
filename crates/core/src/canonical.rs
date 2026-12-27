@@ -1,0 +1,159 @@
+//! Canonical JSON, and the record identifiers derived from it.
+//!
+//! Every record's identifier is a digest of its canonical JSON, and each record names the one before
+//! it. A single byte of difference here would make every existing book fail verification, so the
+//! output format is frozen.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use sha2::{Digest, Sha256};
+
+/// Hexadecimal digits of the digest kept in an identifier: 128 bits, which is collision-safe for any
+/// plausible personal ledger and still short enough to type.
+const ID_HEX_LENGTH: usize = 32;
+
+/// A JSON value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Value {
+    /// `null`.
+    Null,
+    /// `true` or `false`.
+    Bool(bool),
+    /// A number, as the exact text to write. Keeping the text avoids any limit on size, and any
+    /// difference in how two languages print the same float.
+    Number(String),
+    /// A string.
+    String(String),
+    /// An array.
+    Array(Vec<Value>),
+    /// An object. The map orders keys by their UTF-8 bytes, which is also code point order.
+    Object(BTreeMap<String, Value>),
+}
+
+impl Value {
+    /// Serialises the value canonically: sorted keys, no whitespace, and text left unescaped except
+    /// where JSON requires an escape.
+    #[must_use]
+    pub fn to_canonical_json(&self) -> String {
+        let mut out = String::new();
+        self.write(&mut out);
+        out
+    }
+
+    fn write(&self, out: &mut String) {
+        match self {
+            Self::Null => out.push_str("null"),
+            Self::Bool(true) => out.push_str("true"),
+            Self::Bool(false) => out.push_str("false"),
+            Self::Number(text) => out.push_str(text),
+            Self::String(text) => write_string(text, out),
+            Self::Array(items) => {
+                out.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    item.write(out);
+                }
+                out.push(']');
+            }
+            Self::Object(members) => {
+                out.push('{');
+                for (index, (key, item)) in members.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    write_string(key, out);
+                    out.push(':');
+                    item.write(out);
+                }
+                out.push('}');
+            }
+        }
+    }
+}
+
+fn write_string(text: &str, out: &mut String) {
+    out.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            control if control < ' ' => {
+                // Writing to a String cannot fail.
+                let _ = write!(out, "\\u{:04x}", u32::from(control));
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+}
+
+/// Derives a record's identifier from its kind's prefix and its envelope without the `id` field.
+///
+/// ```
+/// use wealthbraid_core::{Value, record_id};
+///
+/// let id = record_id("ent", &Value::Object([].into()));
+/// assert_eq!(id, "ent_44136fa355b3678a1146ad16f7e8649e");
+/// ```
+#[must_use]
+pub fn record_id(prefix: &str, body: &Value) -> String {
+    let digest = Sha256::digest(body.to_canonical_json().as_bytes());
+    let mut id = format!("{prefix}_");
+    for byte in &digest[..ID_HEX_LENGTH / 2] {
+        // Writing to a String cannot fail.
+        let _ = write!(id, "{byte:02x}");
+    }
+    id
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(value: &str) -> Value {
+        Value::String(value.to_owned())
+    }
+
+    #[test]
+    fn keys_are_sorted_by_code_point_not_by_utf16() {
+        // U+FFFF sorts before U+1F600 by code point, and after it by UTF-16 code unit.
+        let object = Value::Object(
+            [("\u{1f600}", "2"), ("\u{ffff}", "1"), ("B", "0")]
+                .map(|(key, value)| (key.to_owned(), Value::Number(value.to_owned())))
+                .into(),
+        );
+        assert_eq!(
+            object.to_canonical_json(),
+            "{\"B\":0,\"\u{ffff}\":1,\"\u{1f600}\":2}"
+        );
+    }
+
+    #[test]
+    fn only_required_characters_are_escaped() {
+        assert_eq!(
+            text("\u{0}\u{8}\t\n\u{b}\u{c}\r\u{1f}\"\\/\u{7f}\u{2028}é").to_canonical_json(),
+            "\"\\u0000\\b\\t\\n\\u000b\\f\\r\\u001f\\\"\\\\/\u{7f}\u{2028}é\""
+        );
+    }
+
+    #[test]
+    fn containers_have_no_whitespace() {
+        let array = Value::Array(vec![
+            Value::Null,
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Array(vec![]),
+            Value::Object(BTreeMap::new()),
+            text(""),
+        ]);
+        assert_eq!(array.to_canonical_json(), "[null,true,false,[],{},\"\"]");
+    }
+}
