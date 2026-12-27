@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from decimal import Decimal
 
 import pytest
@@ -319,6 +320,27 @@ def test_evidence_files_are_matched_by_content_not_by_name(funded_book):
     (problem,) = verify_book(funded_book).problems
     assert (problem.check, problem.record) == ("evidence", None)
     assert problem.message == f"file without an evidence record: {impostor.relative_to(funded_book.root)}"
+
+
+def test_evidence_behind_linked_folders_is_checked_once(funded_book, tmp_path):
+    """Links to folders are followed, loops end, and a blob reached twice is reported once."""
+    evidence_id, _ = funded_book.add_evidence(b"statement", filename="s.csv", actor=AGENT)
+    root = funded_book.store.evidence_dir
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "a-link").symlink_to(root / "sha256", target_is_directory=True)
+    (root / "loop").symlink_to(root, target_is_directory=True)
+    (root / "outside").symlink_to(outside, target_is_directory=True)
+    assert verify_book(funded_book).ok
+
+    (outside / "unrecorded.csv").write_bytes(b"never added")
+    blob = funded_book.store.evidence_path(funded_book.state().evidence[evidence_id].sha256)
+    blob.chmod(0o644)
+    blob.write_bytes(b"changed")
+    assert [(p.record, p.message) for p in verify_book(funded_book).problems] == [
+        (evidence_id, "blob content does not match its digest"),
+        (None, f"file without an evidence record: {Path('evidence', 'outside', 'unrecorded.csv')}"),
+    ]
 
 
 def test_each_integrity_problem_is_reported_once(funded_book):

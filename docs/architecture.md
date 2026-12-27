@@ -45,9 +45,10 @@ evidence/sha256/ab/abcdef…        original documents, read-only, named by SHA-
 
 `records/` and `evidence/` belong to the book. `wealthbraid verify` fails when
 `records/` holds an unexpected file, or when a file anywhere under `evidence/`
-has bytes that no evidence record names. Record such a document with
-`wealthbraid evidence add`, then move the loose file out of `evidence/`. Files
-elsewhere in the book's directory are ignored.
+has bytes that neither an evidence record nor a pending proposal names. Links to
+folders are followed. Record such a document with `wealthbraid evidence add`,
+then move the loose file out of `evidence/`. Files elsewhere in the book's
+directory are ignored.
 
 A record:
 

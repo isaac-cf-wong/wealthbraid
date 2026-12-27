@@ -15,7 +15,9 @@ Verification rebuilds everything from the files on disk and checks that:
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from wealthbraid.book.book import Book
 from wealthbraid.book.state import BookState
@@ -115,6 +117,29 @@ def _verify_anchor(book: Book, records: list[Record]) -> list[Problem]:
     return []
 
 
+def _files_under(root: Path) -> Iterator[Path]:
+    """Yield every file under a folder, also those behind links, visiting each real folder once."""
+
+    def fail(error: OSError) -> None:
+        # A folder that cannot be read must not pass as checked.
+        raise error
+
+    if not root.is_dir():
+        return
+    seen: set[Path] = set()
+    for folder, subfolders, names in root.walk(on_error=fail, follow_symlinks=True):
+        real = folder.resolve()
+        if real in seen:
+            subfolders.clear()
+            continue
+        seen.add(real)
+        subfolders.sort()
+        for name in sorted(names):
+            path = folder / name
+            if path.is_file():
+                yield path
+
+
 def verify_book(book: Book) -> VerifyReport:
     """Run every check against a book.
 
@@ -155,7 +180,7 @@ def verify_book(book: Book) -> VerifyReport:
     checked = set()
     for record_id, evidence in state.evidence.items():
         path = book.store.evidence_path(evidence.sha256)
-        checked.add(path)
+        checked.add(path.resolve())
         if not path.is_file():
             report.problems.append(Problem("evidence", record_id, f"blob missing: {path.relative_to(book.root)}"))
         elif hashlib.sha256(path.read_bytes()).hexdigest() != evidence.sha256:
@@ -169,8 +194,8 @@ def verify_book(book: Book) -> VerifyReport:
         if change.kind == "evidence"
     }
     known = set(state.evidence_by_sha) | proposed
-    for path in sorted(book.store.evidence_dir.rglob("*")):
-        if path in checked or not path.is_file():
+    for path in _files_under(book.store.evidence_dir):
+        if path.resolve() in checked:
             continue
         if hashlib.sha256(path.read_bytes()).hexdigest() not in known:
             report.problems.append(
