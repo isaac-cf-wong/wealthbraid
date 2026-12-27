@@ -63,6 +63,9 @@ wealthbraid review
 wealthbraid --actor human:alice ops approve opr_…   # the imported lines, then the categorization
 ```
 
+`serve` stops with its terminal. To keep it running, see
+[Run in the background](https://isaac-cf-wong.github.io/wealthbraid/background-service/).
+
 Then ask questions of the book:
 
 ```bash
