@@ -44,7 +44,7 @@ dev = [
   "mutmut>=3.10.0",
   "httpx>=0.29.0",
 ]
-docs = ["zensical>=0.1.7", "mkdocstrings-python>=2.0.12"]
+docs = ["zensical>=0.1.8", "mkdocstrings-python>=2.0.12"]
 build = ["setuptools-scm>=10.3.4"]
 release = ["git-cliff>=2.14.2"]
 
