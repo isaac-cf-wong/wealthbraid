@@ -13,6 +13,11 @@ them before any Python middleware runs. A ``manual`` route reads the request its
 middleware sees every request and every response of the route, and refuses a bad write before the
 handler starts.
 
+The headers are set in two places: the middleware sets them on what passes through it, and the
+``error_formatter`` sets them on the errors that django-bolt makes before any middleware runs, such
+as a 413 or the 422 of a typed route. Two replies that are not errors escape both: the automatic
+answer to OPTIONS, and the redirect from ``/page/`` to ``/page``. Catch-all routes answer first.
+
 It needs Linux: the listening address is read from ``/proc``.
 
 The exit status says whether the trial ran, not whether every check passed: it is 1 only when the
@@ -40,7 +45,7 @@ HEADERS = {
     "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
 }
 OK, REDIRECT, BAD_REQUEST, FORBIDDEN, NOT_FOUND = 200, 303, 400, 403, 404
-NOT_ALLOWED, TOO_LARGE, UNPROCESSABLE, SERVER_ERROR = 405, 413, 422, 500
+NOT_ALLOWED, TOO_LARGE, UNPROCESSABLE, SERVER_ERROR, NOT_IMPLEMENTED = 405, 413, 422, 500, 501
 
 
 # -- the server ---------------------------------------------------------------
@@ -93,6 +98,7 @@ def build_api(port: int, log: Path):
 
     """
     from django_bolt import BoltAPI, Request  # noqa: PLC0415
+    from django_bolt.error_handlers import BoltError  # noqa: PLC0415
     from django_bolt.middleware import BaseMiddleware  # noqa: PLC0415
     from django_bolt.param_functions import Form  # noqa: PLC0415
     from django_bolt.responses import PlainText, Redirect  # noqa: PLC0415
@@ -128,16 +134,33 @@ def build_api(port: int, log: Path):
                 response.headers[name] = value
             return response
 
-    api = BoltAPI(middleware=[Guard], openapi_config=False, compression=False, enable_logging=False)
+    def error_with_headers(error: BoltError, request: Request) -> PlainText:
+        return PlainText("error", status_code=error.status, headers=dict(HEADERS))
+
+    api = BoltAPI(
+        middleware=[Guard],
+        error_formatter=error_with_headers,
+        openapi_config=False,
+        compression=False,
+        enable_logging=False,
+    )
 
     @api.get("/page")
     async def page(request: Request):
         ran("page")
         return render(request, "page.html", {"name": "<b>you</b>"})
 
-    @api.options("/manual")
-    async def manual_options(request: Request):
-        return PlainText("", status_code=OK, headers={"Allow": "GET"})
+    @api.options("/{path:path}")
+    async def any_options(request: Request):
+        return PlainText("", status_code=OK, headers={"Allow": "GET, POST, OPTIONS"})
+
+    @api.get("/{path:path}")
+    async def any_get(request: Request):
+        return PlainText("not found", status_code=NOT_FOUND)
+
+    @api.post("/{path:path}")
+    async def any_post(request: Request):
+        return PlainText("method not allowed", status_code=NOT_ALLOWED)
 
     @api.get("/boom")
     async def boom(request: Request):
@@ -258,7 +281,7 @@ class Trial:
         self.report(f"headers on {name}", got == status and not missing, seen)
 
     def check_refused(self, name: str, forbidden: str, *request: str | None, **options: str | None) -> None:
-        """Check that a request is refused with 400 or 403 before the handler starts.
+        """Check that a request is refused, with any client error, before the handler starts.
 
         Args:
             name: What is checked.
@@ -268,7 +291,7 @@ class Trial:
 
         """
         status, _, _, steps = self.send(*request, **options)  # type: ignore[arg-type]
-        passed = status in (BAD_REQUEST, FORBIDDEN) and forbidden not in steps
+        passed = status in (BAD_REQUEST, FORBIDDEN, UNPROCESSABLE) and forbidden not in steps
         self.report(f"refused: {name}", passed, f"status {status}, handler steps run: {steps or 'none'}")
 
 
@@ -319,8 +342,12 @@ def check_security(trial: Trial) -> None:
     trial.check_headers("500", SERVER_ERROR, "GET", "/boom")
     # Beyond the criteria: other responses that django-bolt writes itself.
     trial.check_headers("413 for a 3 MB body", TOO_LARGE, "POST", "/manual-form", "note=" + "x" * 3_000_000, origin=own)
-    trial.check_headers("OPTIONS, answered by django-bolt", 204, "OPTIONS", "/page")
-    trial.check_headers("OPTIONS, with a route of its own", OK, "OPTIONS", "/manual")
+    trial.check_headers("405 for a method with no routes", NOT_ALLOWED, "PUT", "/page", "")
+    trial.check_headers("501 for an unknown method", NOT_IMPLEMENTED, "BREW", "/page")
+    # Without the catch-all routes, these are a 204 and two 308s, all without the headers.
+    trial.check_headers("OPTIONS", OK, "OPTIONS", "/page")
+    trial.check_headers("a trailing slash", NOT_FOUND, "GET", "/page/")
+    trial.check_headers("a trailing slash on a form", NOT_ALLOWED, "POST", "/manual-form/", good, origin=own)
 
     for style in ("typed", "manual"):
         trial.check_refused(f"wrong Host ({style})", style, "GET", f"/{style}?limit=1", host="evil.example")
