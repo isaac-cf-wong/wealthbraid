@@ -1,14 +1,13 @@
 //! Python bindings for the wealthbraid ledger core, imported as `wealthbraid._core`.
 
-use std::collections::BTreeMap;
-
 use pyo3::exceptions::{PyRecursionError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 use wealthbraid_core::Value;
 
-/// Containers nested deeper than this are refused. Python's own encoder refuses them near the same
-/// depth; without a limit, a hostile document would overflow the stack and end the process.
+/// Containers nested deeper than this are refused, and so are containers that hold themselves.
+/// Without a limit they would overflow the stack and end the process. Python's own encoder goes
+/// several times deeper; no record comes near either limit, and this one is safe on small stacks.
 const MAX_DEPTH: usize = 900;
 
 fn number(value: &Bound<'_, PyAny>) -> PyResult<String> {
@@ -74,18 +73,32 @@ fn to_value(value: &Bound<'_, PyAny>, depth: usize) -> PyResult<Value> {
     if value.is_instance_of::<PyInt>() || value.is_instance_of::<PyFloat>() {
         return Ok(Value::Number(number(value)?));
     }
-    if let Ok(object) = value.cast::<PyDict>() {
-        let mut members = BTreeMap::new();
-        for (name, item) in object.iter() {
-            let name = key(&name)?;
-            let item = to_value(&item, depth + 1)?;
-            if members.insert(name.clone(), item).is_some() {
-                return Err(PyTypeError::new_err(format!(
-                    "two keys are both written as {name:?}"
-                )));
-            }
+    if value.is_instance_of::<PyDict>() {
+        // As Python's json module does: ask the dict for its items, so that a subclass can answer
+        // for itself, and sort by the keys as they are, before they become text.
+        let items = value.call_method0("items")?.try_iter()?;
+        let items: Vec<(Bound<'_, PyAny>, Bound<'_, PyAny>)> =
+            items.map(|item| item?.extract()).collect::<PyResult<_>>()?;
+        let all_text = items
+            .iter()
+            .all(|(name, _)| name.is_instance_of::<PyString>());
+        if all_text {
+            return items
+                .iter()
+                .map(|(name, item)| Ok((key(name)?, to_value(item, depth + 1)?)))
+                .collect::<PyResult<_>>()
+                .map(Value::object);
         }
-        return Ok(Value::Object(members));
+        let sorted = PyList::new(value.py(), items)?;
+        sorted.sort()?;
+        return sorted
+            .iter()
+            .map(|item| {
+                let (name, item) = item.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()?;
+                Ok((key(&name)?, to_value(&item, depth + 1)?))
+            })
+            .collect::<PyResult<_>>()
+            .map(Value::Object);
     }
     if value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>() {
         return value

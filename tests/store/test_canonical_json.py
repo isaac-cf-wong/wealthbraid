@@ -26,26 +26,55 @@ def test_values_json_cannot_hold_are_written_as_before(value, text):
     assert canonical_json(value) == text
 
 
-def test_keys_that_are_not_text_are_written_as_json_writes_them():
-    assert canonical_json({None: 1}) == '{"null":1}'
-    assert canonical_json({True: 1}) == '{"true":1}'
-    assert canonical_json({10: "b", 2: "a"}) == '{"10":"b","2":"a"}'
+class _OwnItems(dict):
+    """A dict that answers for its own items."""
+
+    def items(self):
+        return [("z", 1)]
 
 
-@pytest.mark.parametrize("value", [{1, 2}, object(), {"a": b"x"}, {(1,): 2}, {1: "a", "1": "b"}])
+# The texts were written by v0.2.0: such keys are sorted as they are, before they become text.
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        ({None: 1}, '{"null":1}'),
+        ({True: 1, False: 2}, '{"false":2,"true":1}'),
+        ({10: "b", 2: "a", -3: "c"}, '{"-3":"c","2":"a","10":"b"}'),
+        ({1.5: 1, 1e22: 2, 3: 3}, '{"1.5":1,"3":3,"1e+22":2}'),
+        (_OwnItems(a=2), '{"z":1}'),
+    ],
+)
+def test_unusual_dicts_are_written_as_before(value, text):
+    assert canonical_json(value) == text
+
+
+@pytest.mark.parametrize("value", [{1, 2}, object(), {"a": b"x"}, {(1,): 2}, {1: "a", "1": "b"}, {None: 1, True: 2}])
 def test_other_values_are_refused(value):
     with pytest.raises(TypeError):
         canonical_json(value)
 
 
-def test_unpaired_surrogates_have_no_id():
+@pytest.mark.parametrize("text", ["\ud800", "\udc00", "\ud83d\ude00"])
+def test_surrogates_are_refused(text):
+    """v0.2.0 gave such text no id either, but its canonical_json returned a str that UTF-8 cannot hold."""
     with pytest.raises(UnicodeEncodeError):
-        compute_id(RecordKind.NOTE, {"text": "\ud800"})
+        canonical_json({"text": text})
+    with pytest.raises(UnicodeEncodeError):
+        compute_id(RecordKind.NOTE, {"text": text})
 
 
-def test_deep_nesting_is_an_error_not_a_crash():
+def _nested(depth):
     value = []
-    for _ in range(100_000):
+    for _ in range(depth):
         value = [value]
-    with pytest.raises(RecursionError):
-        canonical_json(value)
+    return value
+
+
+def test_nesting_has_a_limit():
+    """v0.2.0 went several times deeper, and raised ValueError for a list that holds itself."""
+    assert canonical_json(_nested(900)) == "[" * 901 + "]" * 901
+    itself = []
+    itself.append(itself)
+    for value in (_nested(901), _nested(100_000), itself):
+        with pytest.raises(RecursionError):
+            canonical_json(value)

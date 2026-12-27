@@ -10,6 +10,9 @@ on:
             - 'Cargo.*'
             - 'crates/**'
             - 'pyproject.toml'
+            - 'rust-toolchain.toml'
+            - 'setup.py'
+            - 'src/**'
             - 'tests/smoke_test.py'
             - '.github/workflows/build_distributions.yml'
     workflow_call:

@@ -4,7 +4,6 @@
 //! it. A single byte of difference here would make every existing book fail verification, so the
 //! output format is frozen.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use sha2::{Digest, Sha256};
@@ -27,11 +26,19 @@ pub enum Value {
     String(String),
     /// An array.
     Array(Vec<Value>),
-    /// An object. The map orders keys by their UTF-8 bytes, which is also code point order.
-    Object(BTreeMap<String, Value>),
+    /// An object, as its members in the order to write. Build it with [`Value::object`].
+    Object(Vec<(String, Value)>),
 }
 
 impl Value {
+    /// Makes an object with its members in canonical order: by the UTF-8 bytes of the key, which is
+    /// also code point order. The keys must differ.
+    #[must_use]
+    pub fn object(mut members: Vec<(String, Self)>) -> Self {
+        members.sort_by(|(left, _), (right, _)| left.cmp(right));
+        Self::Object(members)
+    }
+
     /// Serialises the value canonically: sorted keys, no whitespace, and text left unescaped except
     /// where JSON requires an escape.
     #[must_use]
@@ -100,7 +107,7 @@ fn write_string(text: &str, out: &mut String) {
 /// ```
 /// use wealthbraid_core::{Value, record_id};
 ///
-/// let id = record_id("ent", &Value::Object([].into()));
+/// let id = record_id("ent", &Value::object(vec![]));
 /// assert_eq!(id, "ent_44136fa355b3678a1146ad16f7e8649e");
 /// ```
 #[must_use]
@@ -125,7 +132,7 @@ mod tests {
     #[test]
     fn keys_are_sorted_by_code_point_not_by_utf16() {
         // U+FFFF sorts before U+1F600 by code point, and after it by UTF-16 code unit.
-        let object = Value::Object(
+        let object = Value::object(
             [("\u{1f600}", "2"), ("\u{ffff}", "1"), ("B", "0")]
                 .map(|(key, value)| (key.to_owned(), Value::Number(value.to_owned())))
                 .into(),
@@ -151,7 +158,7 @@ mod tests {
             Value::Bool(true),
             Value::Bool(false),
             Value::Array(vec![]),
-            Value::Object(BTreeMap::new()),
+            Value::object(vec![]),
             text(""),
         ]);
         assert_eq!(array.to_canonical_json(), "[null,true,false,[],{},\"\"]");
