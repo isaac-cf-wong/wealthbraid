@@ -6,8 +6,8 @@ use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use wealthbraid_core::record::SCHEMA_VERSION;
-use wealthbraid_core::store::{Error, Pending, Reader, Store};
-use wealthbraid_core::{Kind, Record};
+use wealthbraid_core::store::{Error, Pending, Reader, Store, unreadable_head};
+use wealthbraid_core::{Kind, Record, Value, json};
 
 use crate::{from_value, to_value};
 
@@ -57,7 +57,8 @@ fn convert(py: Python<'_>, error: Error) -> PyErr {
             let Some(code) = error.raw_os_error() else {
                 return error.into();
             };
-            let path = path.to_string_lossy().into_owned();
+            // Python spells the bytes of a path that are not UTF-8 in its own way.
+            let path = path.into_os_string();
             if cfg!(windows) {
                 PyOSError::new_err((0, error.to_string(), path, code))
             } else {
@@ -83,6 +84,14 @@ pub fn kind_prefix(name: &str) -> PyResult<&'static str> {
     Ok(kind(name)?.prefix())
 }
 
+/// Converts the data of a new record to what a reader of its line gets back. Keys that are not text
+/// become text first and are sorted after that; of two keys with the same text, the last one stays.
+fn record_data(data: &Bound<'_, PyAny>) -> PyResult<Value> {
+    // The data sits one level below the record.
+    let text = to_value(data, 1)?.to_canonical_json();
+    json::parse(&text).map_err(|error| PyValueError::new_err(error.to_string()))
+}
+
 /// Build a record and derive its identifier.
 #[pyfunction]
 #[pyo3(signature = (*, seq, prev, kind, recorded_at, actor, operation, data))]
@@ -105,8 +114,7 @@ pub fn create_record<'py>(
         recorded_at,
         actor,
         operation,
-        // The data sits one level below the record.
-        data: to_value(data, 1)?,
+        data: record_data(data)?,
         v: SCHEMA_VERSION,
     };
     fields(py, record.with_derived_id())
@@ -166,8 +174,14 @@ impl RecordStore {
     }
 
     fn head<'py>(&self, py: Python<'py>) -> PyResult<Option<Fields<'py>>> {
-        let head = self.0.head().map_err(|error| convert(py, error))?;
-        head.map(|record| fields(py, record)).transpose()
+        let head = self.0.located_head().map_err(|error| convert(py, error))?;
+        let Some((place, record)) = head else {
+            return Ok(None);
+        };
+        // Python refuses integers of thousands of digits.
+        fields(py, record)
+            .map(Some)
+            .map_err(|error| convert(py, unreadable_head(&place, error.value(py))))
     }
 
     fn lock(&self, py: Python<'_>) -> PyResult<()> {
@@ -239,8 +253,7 @@ impl PendingAppend {
         actor: String,
         operation: Option<String>,
     ) -> PyResult<Fields<'py>> {
-        // The data sits one level below the record.
-        let (kind, data) = (self::kind(kind)?, to_value(data, 1)?);
+        let (kind, data) = (self::kind(kind)?, record_data(data)?);
         fields(py, self.0.add(kind, actor, operation, data))
     }
 

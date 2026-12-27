@@ -223,7 +223,7 @@ class RecordStore:
         """Store an evidence blob by digest; storing the same bytes twice is a no-op.
 
         Args:
-            content: The raw file content.
+            content: The raw file content; a ``bytearray`` or ``memoryview`` works too.
 
         Returns:
             The SHA-256 digest of ``content``.
@@ -232,7 +232,7 @@ class RecordStore:
             IntegrityError: If a different blob already occupies the digest's path.
 
         """
-        return self._core.put_evidence(content)
+        return self._core.put_evidence(content if isinstance(content, bytes) else bytes(memoryview(content)))
 
     def read_evidence(self, sha256: str) -> bytes:
         """Read an evidence blob.

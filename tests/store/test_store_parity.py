@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
+import sys
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 from parity_books import HUMAN, write_books
@@ -12,7 +15,7 @@ from parity_books import HUMAN, write_books
 from wealthbraid.book.book import Book
 from wealthbraid.book.verify import verify_book
 from wealthbraid.errors import IntegrityError
-from wealthbraid.store.records import RecordKind, compute_id
+from wealthbraid.store.records import Record, RecordKind, canonical_json, compute_id
 from wealthbraid.store.store import RecordStore
 
 # Written by the pure Python store of v0.2.0. Never regenerate it from the current code.
@@ -91,6 +94,7 @@ def test_text_with_unicode_line_separators_does_not_block_the_log(tmp_path):
         ('"n":1', '"n":01', "not valid JSON"),
         ('"n":1', '"n":"\\ud800"', "unpaired surrogate"),
         ('"n":1', f'"n":{"9" * 5000}', "Exceeds the limit"),
+        ('"n":1', f'"n":{"[" * 200}{"]" * 200}', "nested too deeply"),
     ],
 )
 def test_a_damaged_line_is_reported_with_its_place(tmp_path, old, new, message):
@@ -103,6 +107,71 @@ def test_a_damaged_line_is_reported_with_its_place(tmp_path, old, new, message):
     with pytest.raises(IntegrityError, match=message) as error:
         store.read_records()
     assert str(error.value).startswith(f"{segment.relative_to(tmp_path)}:1: ")
+    with pytest.raises(IntegrityError, match=message) as error:
+        store.head()
+    assert str(error.value).startswith(f"{segment.relative_to(tmp_path)}: unreadable last record: ")
+
+
+# The texts and identifiers were written by v0.2.0.
+@pytest.mark.parametrize(
+    ("data", "text", "record_id"),
+    [
+        ({10: "b", 2: "a", -3: "c"}, '{"-3":"c","10":"b","2":"a"}', "not_0c1f541d629f9cf5f01095e11a659fa4"),
+        (
+            {"in": [{None: 1}, {True: 1, False: 2}, {1.5: 1, 1e16: 2}]},
+            '{"in":[{"null":1},{"false":2,"true":1},{"1.5":1,"1e+16":2}]}',
+            "not_11d91cf866b832f6e77cf0e4ff4de6c2",
+        ),
+        (
+            {"x": {"b": (1, 2), "a": {2: [], 10: {}}}},
+            '{"x":{"a":{"10":{},"2":[]},"b":[1,2]}}',
+            "not_7c969aa1269532b8c5aee54135a9a179",
+        ),
+    ],
+)
+def test_keys_that_are_not_text_are_stored_as_v0_2_0_did(tmp_path, data, text, record_id):
+    record = Record.create(
+        seq=1,
+        prev=None,
+        kind=RecordKind.NOTE,
+        recorded_at="2026-09-01T00:00:00Z",
+        actor=HUMAN,
+        operation=None,
+        data=data,
+    )
+    assert canonical_json(record.data) == text
+    assert record.id == record.expected_id() == record_id
+    store = RecordStore(tmp_path)
+    with store.lock():
+        pending = store.begin(recorded_at="2026-09-01T00:00:00Z")
+        assert pending.add(RecordKind.NOTE, data, actor=HUMAN) == record
+        pending.commit()
+    assert store.segments()[0].read_text(encoding="utf-8") == record.to_line() + "\n"
+    assert store.read_records() == [record]
+
+
+def test_a_record_is_read_from_any_mapping():
+    raw = {"id": "x", "seq": 1, "prev": None, "kind": "note", "recorded_at": "t", "actor": HUMAN, "data": {}}
+    assert Record.from_json(MappingProxyType(raw)) == Record.from_json(raw)
+
+
+def test_evidence_can_be_any_bytes(tmp_path):
+    store = RecordStore(tmp_path)
+    digest = store.put_evidence(b"abc")
+    assert store.put_evidence(bytearray(b"abc")) == store.put_evidence(memoryview(b"abc")) == digest
+    with pytest.raises(TypeError):
+        store.put_evidence(3)
+    assert store.evidence_path("aé1") == tmp_path / "evidence" / "sha256" / "aé" / "aé1"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux allows such names")
+def test_system_errors_keep_a_path_that_is_not_utf8(tmp_path):
+    root = Path(os.fsdecode(os.fsencode(tmp_path) + b"/\xfe"))
+    root.mkdir()
+    (root / "records").write_text("a file where a folder belongs")
+    with pytest.raises(OSError, match="records") as error:
+        _append(RecordStore(root), {"n": 1})
+    assert os.fsencode(error.value.filename).startswith(os.fsencode(root))
 
 
 def test_a_segment_that_is_not_utf8_is_an_integrity_error(tmp_path):

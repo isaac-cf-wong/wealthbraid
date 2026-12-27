@@ -206,7 +206,7 @@ class Record:
             ValueError: If a field is missing or has the wrong type, or the kind is unknown.
 
         """
-        return cls.from_core(_core.parse_record(raw))
+        return cls.from_core(_core.parse_record(dict(raw)))
 
     @classmethod
     def from_core(cls, fields: _core.RecordFields) -> Record:

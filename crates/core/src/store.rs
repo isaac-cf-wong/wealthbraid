@@ -105,7 +105,7 @@ impl Store {
     pub fn evidence_path(&self, sha256: &str) -> PathBuf {
         self.evidence_dir()
             .join("sha256")
-            .join(sha256.get(..2).unwrap_or(sha256))
+            .join(sha256.chars().take(2).collect::<String>())
             .join(sha256)
     }
 
@@ -167,7 +167,8 @@ impl Store {
         Ok(stray)
     }
 
-    /// Reads the anchor, if one has been written.
+    /// Reads the anchor, if one has been written. Its fields must have the types that the store
+    /// writes: a `seq` in quotes, which version 0.2.0 let pass, is refused.
     ///
     /// # Errors
     ///
@@ -212,6 +213,15 @@ impl Store {
     ///
     /// When the last line cannot be read as a record.
     pub fn head(&self) -> Result<Option<Record>> {
+        Ok(self.located_head()?.map(|(_, record)| record))
+    }
+
+    /// Reads the newest record together with the segment that holds it, as a path in the book.
+    ///
+    /// # Errors
+    ///
+    /// When the last line cannot be read as a record.
+    pub fn located_head(&self) -> Result<Option<(String, Record)>> {
         for segment in self.segments()?.iter().rev() {
             let bytes = fs::read(segment).map_err(at(segment))?;
             let last = bytes
@@ -219,12 +229,11 @@ impl Store {
                 .rev()
                 .find(|line| !is_blank(line));
             if let Some(line) = last {
-                return parse_line(line).map(Some).map_err(|message| {
-                    Error::Integrity(format!(
-                        "{}: unreadable last record: {message}",
-                        self.relative(segment)
-                    ))
-                });
+                let place = self.relative(segment).to_string();
+                return match parse_line(line) {
+                    Ok(record) => Ok(Some((place, record))),
+                    Err(message) => Err(unreadable_head(&place, &message)),
+                };
             }
         }
         Ok(None)
@@ -331,6 +340,12 @@ pub struct Reader {
     current: Option<(PathBuf, BufReader<File>, usize)>,
     location: String,
     failed: bool,
+}
+
+/// The error for a newest record that cannot be read.
+#[must_use]
+pub fn unreadable_head(place: &str, message: &dyn std::fmt::Display) -> Error {
+    Error::Integrity(format!("{place}: unreadable last record: {message}"))
 }
 
 impl Reader {

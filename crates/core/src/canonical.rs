@@ -15,6 +15,9 @@ const ID_HEX_LENGTH: usize = 32;
 /// Values nested deeper than this are refused, both when read and when written. Without a limit they
 /// would overflow the stack and end the process. No record comes near it, and it holds even on a
 /// 256 KB stack.
+///
+/// Version 0.2.0 had no limit of its own, so it could write a record nested deeper than this. Such
+/// a record is refused on purpose.
 pub const MAX_DEPTH: usize = 200;
 
 /// A JSON value.
