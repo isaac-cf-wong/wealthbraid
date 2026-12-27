@@ -2,3 +2,5 @@
 src/wealthbraid/web/templates/
 # Vendored third-party asset
 src/wealthbraid/web/static/htmx.min.js
+# Recorded output, kept as it was written
+tests/data/

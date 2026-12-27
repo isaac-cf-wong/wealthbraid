@@ -19,7 +19,8 @@ on:
                 required: true
                 type: string
             strip-local-version:
-                description: 'Drop the +local part, which package indexes refuse'
+                description:
+                    'Drop the +local part, which package indexes refuse'
                 required: false
                 default: false
                 type: boolean

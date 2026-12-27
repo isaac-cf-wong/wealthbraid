@@ -73,11 +73,6 @@ where = ["src"]
 [tool.setuptools.package-data]
 wealthbraid = ["*.pyi", "web/static/*", "web/templates/*"]
 
-# One wheel per platform serves every supported Python (the stable ABI); keep the tag here in step
-# with the abi3 feature in Cargo.toml.
-[tool.distutils.bdist_wheel]
-py-limited-api = "cp313"
-
 [[tool.setuptools-rust.ext-modules]]
 target = "wealthbraid._core"
 path = "crates/python/Cargo.toml"
@@ -88,6 +83,7 @@ debug = false
 # Rebuild the editable install when the Rust sources change, not only when this file does.
 cache-keys = [
   { file = "pyproject.toml" },
+  { file = "setup.py" },
   { file = "Cargo.toml" },
   { file = "Cargo.lock" },
   { file = "crates/**/*.rs" },
@@ -95,6 +91,7 @@ cache-keys = [
   { git = { commit = true, tags = true } },
 ]
 
+# The first Python builds one stable-ABI wheel, and the others reuse and test it.
 [tool.cibuildwheel]
 build = ["cp313-*", "cp314-*", "cp315-*"]
 skip = ["*-musllinux*"]

@@ -33,8 +33,11 @@ submitting a pull request—this guide will help you get started.
     - Project pages: [uv on PyPI](https://pypi.org/project/uv/) | [uv on GitHub](https://github.com/astral-sh/uv)
     - Full documentation and usage guide: [uv docs](https://docs.astral.sh/uv/)
 
+    Part of the package is written in Rust, so you also need a
+    [Rust toolchain](https://rustup.rs).
+
     ```shell
-    uv sync --extra dev
+    uv sync
     ```
 
 4. Set Up Pre-commit Hooks
