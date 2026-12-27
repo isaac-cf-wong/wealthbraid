@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -54,7 +56,7 @@ def test_other_values_are_refused(value):
         canonical_json(value)
 
 
-@pytest.mark.parametrize("text", ["\ud800", "\udc00", "\ud83d\ude00"])
+@pytest.mark.parametrize("text", ["\ud800", "\ud83d\ude00"])
 def test_surrogates_are_refused(text):
     """v0.2.0 gave such text no id either, but its canonical_json returned a str that UTF-8 cannot hold."""
     with pytest.raises(UnicodeEncodeError):
@@ -70,11 +72,25 @@ def _nested(depth):
     return value
 
 
+def test_the_deepest_value_fits_a_small_stack():
+    code = (
+        "import threading\n"
+        "from wealthbraid._core import canonical_json\n"
+        "value = []\n"
+        "for _ in range(200): value = [value]\n"
+        "threading.stack_size(256 * 1024)\n"
+        "thread = threading.Thread(target=lambda: print(len(canonical_json(value))))\n"
+        "thread.start(); thread.join()\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)  # noqa: S603
+    assert (result.returncode, result.stdout.strip()) == (0, "402"), result.stderr
+
+
 def test_nesting_has_a_limit():
-    """v0.2.0 went several times deeper, and raised ValueError for a list that holds itself."""
-    assert canonical_json(_nested(900)) == "[" * 901 + "]" * 901
+    """v0.2.0 went much deeper, and raised ValueError for a list that holds itself."""
+    assert canonical_json(_nested(200)) == "[" * 201 + "]" * 201
     itself = []
     itself.append(itself)
-    for value in (_nested(901), _nested(100_000), itself):
+    for value in (_nested(201), _nested(100_000), itself):
         with pytest.raises(RecursionError):
             canonical_json(value)

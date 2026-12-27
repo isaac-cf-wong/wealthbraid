@@ -6,9 +6,9 @@ use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 use wealthbraid_core::Value;
 
 /// Containers nested deeper than this are refused, and so are containers that hold themselves.
-/// Without a limit they would overflow the stack and end the process. Python's own encoder goes
-/// several times deeper; no record comes near either limit, and this one is safe on small stacks.
-const MAX_DEPTH: usize = 900;
+/// Without a limit they would overflow the stack and end the process. Python's own encoder goes much
+/// deeper; no record comes near either limit, and this one holds even on a 256 KB stack.
+const MAX_DEPTH: usize = 200;
 
 fn number(value: &Bound<'_, PyAny>) -> PyResult<String> {
     let py = value.py();
