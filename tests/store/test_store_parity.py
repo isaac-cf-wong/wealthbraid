@@ -153,6 +153,9 @@ def test_keys_that_are_not_text_are_stored_as_v0_2_0_did(tmp_path, data, text, r
 def test_a_record_is_read_from_any_mapping():
     raw = {"id": "x", "seq": 1, "prev": None, "kind": "note", "recorded_at": "t", "actor": HUMAN, "data": {}}
     assert Record.from_json(MappingProxyType(raw)) == Record.from_json(raw)
+    for other in (list(raw.items()), None, 3):
+        with pytest.raises(ValueError, match="a mapping is needed"):
+            Record.from_json(other)
 
 
 def test_evidence_can_be_any_bytes(tmp_path):
@@ -161,6 +164,8 @@ def test_evidence_can_be_any_bytes(tmp_path):
     assert store.put_evidence(bytearray(b"abc")) == store.put_evidence(memoryview(b"abc")) == digest
     with pytest.raises(TypeError):
         store.put_evidence(3)
+    with pytest.raises(BufferError):
+        store.put_evidence(memoryview(b"abcdef")[::2])
     assert store.evidence_path("aé1") == tmp_path / "evidence" / "sha256" / "aé" / "aé1"
 
 
@@ -193,6 +198,38 @@ def test_nothing_is_appended_after_a_torn_line(tmp_path):
     with pytest.raises(IntegrityError, match="truncated"):
         _append(store, {"n": 2})
     assert segment.read_bytes() == torn
+
+
+def test_nothing_is_appended_after_a_record_python_cannot_read(tmp_path):
+    store = RecordStore(tmp_path)
+    _append(store, {"n": 1})
+    (segment,) = store.segments()
+    damaged = segment.read_bytes().replace(b'"n":1', b'"n":' + b"9" * 5000)
+    segment.write_bytes(damaged)
+    with pytest.raises(IntegrityError, match="Exceeds the limit"):
+        _append(store, {"n": 2})
+    assert segment.read_bytes() == damaged
+
+
+class _LowersTheLimit(dict):
+    """A dict that makes Python refuse long integers while its items are read."""
+
+    def items(self):
+        sys.set_int_max_str_digits(640)
+        return super().items()
+
+
+def test_a_record_that_could_not_be_returned_is_not_staged(tmp_path):
+    store = RecordStore(tmp_path)
+    limit = sys.get_int_max_str_digits()
+    pending = store.begin(recorded_at="2026-09-01T00:00:00Z")
+    try:
+        with pytest.raises(ValueError, match="Exceeds the limit"):
+            pending.add(RecordKind.NOTE, {"n": 10**1000, "then": _LowersTheLimit(x=1)}, actor=HUMAN)
+    finally:
+        sys.set_int_max_str_digits(limit)
+    assert pending.commit() == []
+    assert store.read_records() == []
 
 
 @pytest.mark.parametrize("text", ["", "[]", '{"seq": 1}', '{"seq": "1", "id": "x"}', "\ufffd"])

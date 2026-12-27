@@ -230,9 +230,15 @@ class RecordStore:
 
         Raises:
             IntegrityError: If a different blob already occupies the digest's path.
+            BufferError: If ``content`` is a view with gaps.
 
         """
-        return self._core.put_evidence(content if isinstance(content, bytes) else bytes(memoryview(content)))
+        if not isinstance(content, bytes):
+            view = memoryview(content)
+            if not view.contiguous:
+                raise BufferError("evidence must be one contiguous block of bytes")
+            content = bytes(view)
+        return self._core.put_evidence(content)
 
     def read_evidence(self, sha256: str) -> bytes:
         """Read an evidence blob.

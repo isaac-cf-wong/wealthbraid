@@ -47,6 +47,18 @@ impl Value {
         Self::Object(members)
     }
 
+    /// Whether the value can be read back when it sits `depth` levels deep in a text: whether nothing
+    /// in it is nested deeper than [`MAX_DEPTH`].
+    #[must_use]
+    pub fn fits(&self, depth: usize) -> bool {
+        depth <= MAX_DEPTH
+            && match self {
+                Self::Array(items) => items.iter().all(|item| item.fits(depth + 1)),
+                Self::Object(members) => members.iter().all(|(_, item)| item.fits(depth + 1)),
+                _ => true,
+            }
+    }
+
     /// Serialises the value canonically: sorted keys, no whitespace, and text left unescaped except
     /// where JSON requires an escape.
     #[must_use]

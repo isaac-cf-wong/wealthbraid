@@ -407,14 +407,24 @@ pub struct Pending {
 
 impl Pending {
     /// Stages a record that follows the one staged before it, and returns it.
+    ///
+    /// # Errors
+    ///
+    /// When the data is nested too deeply to be read back, or the log is full. Nothing is staged then.
     pub fn add(
         &mut self,
         kind: Kind,
         actor: String,
         operation: Option<String>,
         data: Value,
-    ) -> Record {
-        self.seq += 1;
+    ) -> Result<Record> {
+        // The data sits one level below the record.
+        if !data.fits(1) {
+            return Err(Error::Invalid("the data is nested too deeply".to_owned()));
+        }
+        self.seq = self.seq.checked_add(1).ok_or_else(|| {
+            Error::Invalid("the log has reached the highest sequence number".to_owned())
+        })?;
         let record = Record {
             id: String::new(),
             seq: self.seq,
@@ -429,7 +439,7 @@ impl Pending {
         .with_derived_id();
         self.prev = Some(record.id.clone());
         self.records.push(record.clone());
-        record
+        Ok(record)
     }
 
     /// Appends the staged records to the log and moves the anchor.
@@ -589,4 +599,64 @@ fn make_read_only(path: &Path) -> Result<()> {
             fs::set_permissions(path, permissions)
         })
         .map_err(at(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending(seq: i64) -> Pending {
+        Pending {
+            store: Store::new(PathBuf::from("unused")),
+            recorded_at: "2026-09-01T00:00:00Z".to_owned(),
+            seq,
+            prev: None,
+            records: Vec::new(),
+        }
+    }
+
+    fn add(pending: &mut Pending, data: Value) -> Result<Record> {
+        pending.add(Kind::Note, "human:alice".to_owned(), None, data)
+    }
+
+    #[test]
+    fn data_is_staged_only_if_its_line_can_be_read_back() {
+        for innermost in [Value::Null, Value::Array(vec![]), Value::object(vec![])] {
+            let mut accepted = 0;
+            let mut data = innermost;
+            for _ in 0..=crate::MAX_DEPTH {
+                data = Value::Array(vec![data]);
+                let mut pending = pending(0);
+                let line = Record {
+                    id: String::new(),
+                    seq: 1,
+                    prev: None,
+                    kind: Kind::Note,
+                    recorded_at: String::new(),
+                    actor: String::new(),
+                    operation: None,
+                    data: data.clone(),
+                    v: SCHEMA_VERSION,
+                }
+                .to_line();
+                let staged = add(&mut pending, data.clone()).is_ok();
+                assert_eq!(staged, crate::json::parse(&line).is_ok());
+                assert_eq!(pending.records.len(), usize::from(staged));
+                accepted += usize::from(staged);
+            }
+            assert_eq!(accepted, crate::MAX_DEPTH - 1);
+        }
+    }
+
+    #[test]
+    fn the_sequence_number_does_not_overflow() {
+        let mut pending = pending(i64::MAX - 1);
+        assert!(add(&mut pending, Value::Null).is_ok());
+        assert!(matches!(
+            add(&mut pending, Value::Null),
+            Err(Error::Invalid(_))
+        ));
+        assert_eq!(pending.seq, i64::MAX);
+        assert_eq!(pending.records.len(), 1);
+    }
 }

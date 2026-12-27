@@ -203,9 +203,12 @@ class Record:
             The parsed :class:`Record` (its identifier is not verified here).
 
         Raises:
-            ValueError: If a field is missing or has the wrong type, or the kind is unknown.
+            ValueError: If this is no mapping, a field is missing or has the wrong type, or the kind is unknown.
 
         """
+        if not isinstance(raw, Mapping):
+            # Callers catch one class for every malformed record.
+            raise ValueError(f"Malformed record: a mapping is needed, not {type(raw).__name__}")  # noqa: TRY004
         return cls.from_core(_core.parse_record(dict(raw)))
 
     @classmethod

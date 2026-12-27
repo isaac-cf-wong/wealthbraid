@@ -26,7 +26,11 @@ type Fields<'py> = (
 
 fn fields(py: Python<'_>, record: Record) -> PyResult<Fields<'_>> {
     let data = from_value(py, &record.data)?;
-    Ok((
+    Ok(with_data(record, data))
+}
+
+fn with_data(record: Record, data: Bound<'_, PyAny>) -> Fields<'_> {
+    (
         record.id,
         record.seq,
         record.prev,
@@ -36,7 +40,7 @@ fn fields(py: Python<'_>, record: Record) -> PyResult<Fields<'_>> {
         record.operation,
         data,
         record.v,
-    ))
+    )
 }
 
 /// Raises one of the exceptions that the Python package defines.
@@ -193,6 +197,8 @@ impl RecordStore {
     }
 
     fn begin(&self, py: Python<'_>, recorded_at: String) -> PyResult<PendingAppend> {
+        // Nothing may follow a record that Python cannot read.
+        self.head(py)?;
         let pending = self
             .0
             .begin(recorded_at)
@@ -254,7 +260,13 @@ impl PendingAppend {
         operation: Option<String>,
     ) -> PyResult<Fields<'py>> {
         let (kind, data) = (self::kind(kind)?, record_data(data)?);
-        fields(py, self.0.add(kind, actor, operation, data))
+        // Converted first: nothing may stay staged when this fails.
+        let python_data = from_value(py, &data)?;
+        let record = self
+            .0
+            .add(kind, actor, operation, data)
+            .map_err(|error| convert(py, error))?;
+        Ok(with_data(record, python_data))
     }
 
     fn commit(&self, py: Python<'_>) -> PyResult<()> {
