@@ -260,9 +260,11 @@ wealthbraid runs for one person on a machine they trust.
   request, and the interim `100 Continue`. None of them holds anything from the
   book. Requests that a proxy on the same machine forwards for another one are
   refused when `X-Forwarded-For` or `X-Real-IP` says so, but don't rely on it:
-  django-bolt drops a header with bytes outside ASCII, and of repeated headers
-  it shows only the last. Evidence is only served as a download. For remote
-  access, use an authenticated tunnel such as `ssh -L`.
+  django-bolt drops a header with bytes outside ASCII. Of repeated headers, only
+  the last `X-Real-IP` is checked, and a foreign address in an earlier
+  `X-Forwarded-For` is noticed only when everything after it is `127.0.0.1`.
+  Evidence is only served as a download. For remote access, use an authenticated
+  tunnel such as `ssh -L`.
 - The UI reads URL-encoded forms of up to 1 MiB, which is what its pages send. A
   larger form is refused with 413 and records nothing. "Approve all" sends the
   id of every listed proposal and reaches that size at about 22,000 of them;

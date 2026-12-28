@@ -198,6 +198,24 @@ def test_bad_requests_are_refused_before_any_handler_runs(server, case):
     assert {name: headers.get(name.lower()) for name in SECURITY_HEADERS} == SECURITY_HEADERS
 
 
+@pytest.mark.parametrize(
+    ("name", "values", "status"),
+    [
+        ("X-Forwarded-For", ["127.0.0.1", "192.168.1.20"], 403),
+        ("X-Forwarded-For", ["192.168.1.20", "127.0.0.1"], 403),
+        ("X-Real-IP", ["127.0.0.1", "192.168.1.20"], 403),
+        # Not wanted, but django-bolt does not show the first address; docs/architecture.md says so.
+        ("X-Forwarded-For", ["192.168.1.20", "::1"], 200),
+        ("X-Real-IP", ["192.168.1.20", "127.0.0.1"], 200),
+    ],
+)
+def test_repeated_forwarding_headers_are_checked_as_far_as_documented(server, name, values, status):
+    lines = [f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{server.port}", *(f"{name}: {value}" for value in values)]
+    with socket.create_connection(("127.0.0.1", server.port), timeout=20) as connection:
+        connection.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+        assert connection.recv(100).startswith(f"HTTP/1.1 {status} ".encode())
+
+
 def test_good_requests_reach_the_handler(server):
     for method, body, changed in (
         ("GET", None, {}),
@@ -287,7 +305,12 @@ def test_missing_form_field_is_named(server):
 @pytest.mark.skipif(os.name == "nt", reason="Windows lets two servers share a port")
 def test_a_taken_port_is_reported_without_a_traceback(server):
     before = len(server.errors.read_text())
-    assert server.start().wait(60) == 1
+    second = server.start()
+    try:
+        assert second.wait(60) == 1
+    finally:
+        second.kill()
+        second.wait(20)
     message = server.errors.read_text()[before:]
     assert f"could not serve on port {server.port}" in message
     assert "Traceback" not in message

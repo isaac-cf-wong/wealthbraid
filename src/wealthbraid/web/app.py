@@ -8,8 +8,10 @@ on the loopback interface for the person who owns the book:
   authentication, so it refuses to serve anything else, also when a proxy on
   this machine says in ``X-Forwarded-For`` or ``X-Real-IP`` that it forwards
   for another one. This does not make a proxy safe: django-bolt drops a header
-  that holds bytes outside ASCII, and of repeated headers it shows only the
-  last, so nothing tells that the others were there;
+  that holds bytes outside ASCII. Of repeated headers it shows only the last.
+  It does read every ``X-Forwarded-For`` to find ``REMOTE_ADDR``, from the last
+  address backwards, but stops at the first one other than ``127.0.0.1``, so a
+  foreign address before, say, ``::1`` goes unnoticed;
 * the ``Host`` header must be exactly ``127.0.0.1:<port>`` or ``localhost:<port>``,
   which blocks DNS rebinding (this is not authentication);
 * every state-changing request must carry the per-process CSRF token and an
