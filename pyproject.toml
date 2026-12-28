@@ -27,10 +27,10 @@ dynamic = ["version"]
 dependencies = [
   "typer>=0.26.8",
   "pydantic>=2.11",
-  "fastapi>=0.116.0",
-  "uvicorn>=0.34",
+  # django-bolt is alpha and changes between minor versions.
+  "django-bolt~=0.14.0",
+  "django>=5.2.19",
   "jinja2>=3.1",
-  "python-multipart>=0.0.20",
 ]
 
 [dependency-groups]
@@ -42,7 +42,6 @@ dev = [
   "pytest-mock>=3.17.0",
   "pytest>=9.2.0",
   "mutmut>=3.10.0",
-  "httpx>=0.29.0",
 ]
 docs = ["zensical>=0.1.8", "mkdocstrings-python>=2.0.12"]
 build = ["setuptools-scm>=10.3.4"]

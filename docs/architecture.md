@@ -12,7 +12,7 @@ explanations, and the web UI.
 
 ```text
 wealthbraid.cli        agent-facing CLI: --json everywhere, stable exit codes
-wealthbraid.web        human-facing review UI (FastAPI + Jinja2 + vendored htmx)
+wealthbraid.web        human-facing review UI (django-bolt + Jinja2 + vendored htmx)
         │
 wealthbraid.services   deterministic tools: import, categorize, reconcile,
         │              explain, reports, scenarios, review queue
@@ -251,10 +251,16 @@ wealthbraid runs for one person on a machine they trust.
   non-loopback client addresses and requires an exact `Host` of
   `127.0.0.1:<port>` or `localhost:<port>`. The Host check guards against DNS
   rebinding; it is not authentication. Every write needs the per-process token
-  and an `Origin` or `Referer` naming this server. Every response, including
-  server errors, carries a strict CSP and `Cache-Control: no-store`. Evidence is
-  only served as a download. For remote access, use an authenticated tunnel such
-  as `ssh -L`.
+  and an `Origin` or `Referer` naming this server. All of this is checked in one
+  place, before a handler starts. Every response of the app, including server
+  errors, carries a strict CSP and `Cache-Control: no-store`. Three kinds of
+  reply come from the HTTP layer before the app sees the request, and have
+  neither: the reply to `OPTIONS *`, the refusal of an overlong URL or header,
+  and the refusal of a request that is not valid HTTP. Evidence is only served
+  as a download. For remote access, use an authenticated tunnel such as
+  `ssh -L`.
+- The web server is django-bolt, configured in code: no Django project, no
+  database, no sessions. It is pinned to a minor version because it is alpha.
 - wealthbraid makes no network calls. htmx is vendored. `static/VENDOR.json`
   records its source, version, license, and SHA-256, and a test checks the
   digest.

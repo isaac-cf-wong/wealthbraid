@@ -5,37 +5,56 @@ on the loopback interface for the person who owns the book:
 
 * decisions are recorded as ``human:<user>`` from ``wealthbraid.toml``;
 * requests must arrive from a loopback client address; the UI has no
-  authentication, so it refuses to serve anything else;
+  authentication, so it refuses to serve anything else, also when a proxy on
+  this machine forwards the request and says so in ``X-Forwarded-For``;
 * the ``Host`` header must be exactly ``127.0.0.1:<port>`` or ``localhost:<port>``,
   which blocks DNS rebinding (this is not authentication);
 * every state-changing request must carry the per-process CSRF token and an
   ``Origin`` or ``Referer`` naming this server, so another web page cannot
   submit approvals;
-* every response, including server errors, carries a strict CSP and
-  ``Cache-Control: no-store``;
+* these checks are made in one place, before any handler starts;
+* every response of the application, including server errors, carries a strict
+  CSP and ``Cache-Control: no-store``;
 * evidence is always served as a download, never rendered inline;
 * no asset is loaded from the network (htmx is vendored; see ``static/VENDOR.json``).
+
+The server is django-bolt. It checks the parameters that a handler declares
+before the middleware runs, so handlers declare none and read the request
+themselves. Three kinds of reply lack the security headers, because the HTTP
+layer sends them before the application sees the request: the reply to
+``OPTIONS *``, the refusal of an overlong URL or header, and the refusal of a
+request that is not valid HTTP.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import hmac
+import io
 import ipaddress
+import logging
+import mimetypes
 import secrets
+import signal
 from pathlib import Path
-from typing import Annotated, Any
-from urllib.parse import urlsplit
+from typing import Any
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
+import django
+from django.conf import settings
+from django.core.management import call_command
+from django_bolt import BoltAPI, Request
+from django_bolt.error_handlers import BoltError
+from django_bolt.exceptions import HTTPException
+from django_bolt.middleware import BaseMiddleware
+from django_bolt.openapi import OpenAPIConfig
+from django_bolt.responses import HTML, JSON, PlainText, Redirect, Response
+from jinja2 import Environment, FileSystemLoader
 
 from wealthbraid.book.book import Book
 from wealthbraid.book.state import BookState, OperationState
 from wealthbraid.book.verify import verify_book
-from wealthbraid.errors import WealthbraidError
+from wealthbraid.errors import StorageError, WealthbraidError
 from wealthbraid.services.categorize import Assignment, categorize
 from wealthbraid.services.explain import explain_change, trace
 from wealthbraid.services.reconcile import reconciliation_status
@@ -43,6 +62,9 @@ from wealthbraid.services.reports import balances, cashflow, income_statement, n
 from wealthbraid.services.review import review_queue
 
 _HERE = Path(__file__).parent
+_LOG = logging.getLogger(__name__)
+_SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+_FORM_TYPE = "application/x-www-form-urlencoded"
 LOOPBACK_NAMES = ("127.0.0.1", "localhost")
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -81,7 +103,7 @@ def client_is_loopback(address: str | None) -> bool:
     """Report whether a client address is a loopback IP.
 
     Args:
-        address: The client host from the ASGI scope.
+        address: The client's IP address.
 
     Returns:
         ``True`` only for loopback IP addresses.
@@ -89,6 +111,23 @@ def client_is_loopback(address: str | None) -> bool:
     """
     try:
         return address is not None and ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+
+
+def same_origin(source: str | None, host: str) -> bool:
+    """Report whether an ``Origin`` or ``Referer`` names this server.
+
+    Args:
+        source: The header's value.
+        host: The ``Host`` header of the same request.
+
+    Returns:
+        ``True`` if both name the same host and port.
+
+    """
+    try:
+        return bool(source) and urlsplit(source).netloc == host
     except ValueError:
         return False
 
@@ -187,7 +226,82 @@ def operation_view(state: BookState, operation: OperationState) -> dict[str, Any
     }
 
 
-def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0915 - route definitions share the closure
+def _configure_django() -> None:
+    """Give Django the few settings that django-bolt needs: no database, no session, no project."""
+    if settings.configured:
+        return
+    settings.configure(
+        DEBUG=False,
+        ALLOWED_HOSTS=list(LOOPBACK_NAMES),
+        INSTALLED_APPS=["django_bolt"],
+        MIDDLEWARE=[],
+        BOLT_API=[f"{__name__}:_served"],
+        # A proxy on this machine connects from loopback. Trusting what it says about its client
+        # lets the guard refuse the ones that are not on this machine.
+        BOLT_TRUSTED_PROXIES=["127.0.0.1"],
+        # Problems only: a line for every request would fill the service's log.
+        LOGGING={
+            "version": 1,
+            "disable_existing_loggers": False,
+            "loggers": {"django.server": {"level": "WARNING"}},
+        },
+    )
+    django.setup()
+
+
+def _form(request: Request) -> dict[str, list[str]]:
+    """Read the fields of a posted form.
+
+    Args:
+        request: The request.
+
+    Returns:
+        The values of each field, in the order sent. Empty when the body is not a URL-encoded form.
+
+    """
+    content_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if content_type != _FORM_TYPE:
+        return {}
+    return parse_qs(request.body.decode("utf-8", "replace"), keep_blank_values=True)
+
+
+def _field(form: dict[str, list[str]], name: str, default: str | None = None) -> str:
+    """Return one form field.
+
+    Args:
+        form: The form.
+        name: The name of the field.
+        default: What to return for a missing field, or ``None`` when the field is required.
+
+    Returns:
+        The last value sent.
+
+    Raises:
+        HTTPException: If a required field is missing.
+
+    """
+    if name in form:
+        return form[name][-1]
+    if default is None:
+        raise HTTPException(422, f"missing form field {name!r}")
+    return default
+
+
+def _formatted_error(error: BoltError, request: Request) -> JSON:
+    """Write the errors that django-bolt makes before the middleware runs, such as a body over its size limit.
+
+    Args:
+        error: The error.
+        request: The request.
+
+    Returns:
+        The response, with the security headers.
+
+    """
+    return JSON({"detail": error.detail}, status_code=error.status, headers={**error.headers, **SECURITY_HEADERS})
+
+
+def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0915 - route definitions share the closure
     """Build the web application for a book.
 
     Args:
@@ -195,55 +309,107 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
         port: The port the server listens on; the ``Host`` header must name it.
 
     Returns:
-        The FastAPI application.
+        The django-bolt application.
 
     """
-    app = FastAPI(title="wealthbraid", docs_url=None, redoc_url=None, openapi_url=None)
-    app.mount("/static", StaticFiles(directory=_HERE / "static"), name="static")
-    templates = Jinja2Templates(directory=_HERE / "templates")
+    _configure_django()
+    templates = Environment(loader=FileSystemLoader(_HERE / "templates"), autoescape=True)
+    assets = {file.name: file for file in (_HERE / "static").iterdir() if file.is_file()}
     csrf_token = secrets.token_urlsafe(32)
     actor = book.config.human_actor
 
-    def render(request: Request, name: str, context: dict[str, Any], status_code: int = 200) -> HTMLResponse:
+    def render(request: Request, name: str, context: dict[str, Any], status_code: int = 200) -> HTML:
         state = context.get("state")
         counts = review_queue(state)["counts"] if isinstance(state, BookState) else None
-        base = {"book": book.config, "csrf": csrf_token, "actor": actor, "nav_counts": counts, "path": request.url.path}
-        return templates.TemplateResponse(request, name, {**base, **context}, status_code=status_code)
+        base = {"book": book.config, "csrf": csrf_token, "actor": actor, "nav_counts": counts, "path": request.path}
+        return HTML(templates.get_template(name).render({**base, **context}), status_code=status_code)
 
-    def check_write(request: Request, token: str) -> None:
+    def refusal(request: Request) -> Any:
+        """Return the reply to a request that no handler may see, or ``None``."""
+        host = request.headers.get("host", "")
+        # What a proxy says about its client may not be an address at all, and django-bolt then skips it.
+        forwarded = [part.strip() for part in request.headers.get("x-forwarded-for", "").split(",") if part.strip()]
+        if not all(client_is_loopback(address) for address in (request.META.get("REMOTE_ADDR"), *forwarded)):
+            return PlainText("wealthbraid only serves loopback clients", status_code=403)
+        if not host_allowed(host, port):
+            return PlainText("Invalid host header", status_code=400)
+        if request.method in _SAFE_METHODS:
+            return None
+        token = _field(_form(request), "csrf", "")
         if not hmac.compare_digest(token.encode("utf-8"), csrf_token.encode("utf-8")):
-            raise HTTPException(403, "invalid form token; reload the page")
-        origin = request.headers.get("origin") or request.headers.get("referer")
-        if not origin or urlsplit(origin).netloc != request.headers.get("host"):
-            raise HTTPException(403, "cross-origin or origin-less request refused")
+            return JSON({"detail": "invalid form token; reload the page"}, status_code=403)
+        if not same_origin(request.headers.get("origin") or request.headers.get("referer"), host):
+            return JSON({"detail": "cross-origin or origin-less request refused"}, status_code=403)
+        return None
 
-    def secured(response: Response) -> Response:
-        response.headers.update(SECURITY_HEADERS)
-        return response
+    def failure(request: Request, exc: Exception) -> Any:
+        """Return the reply to a request whose handler raised."""
+        if isinstance(exc, HTTPException):
+            return JSON({"detail": exc.detail}, status_code=exc.status_code, headers=dict(exc.headers))
+        if isinstance(exc, WealthbraidError):
+            status = {"not_found": 404, "policy": 403, "conflict": 409}.get(exc.code, 422)
+            return render(request, "error.html", {"error": exc, "state": None}, status_code=status)
+        _LOG.error("%s %s failed", request.method, request.path, exc_info=exc)
+        return PlainText("Internal Server Error", status_code=500)
 
-    @app.middleware("http")
-    async def guard(request: Request, call_next: Any) -> Response:
-        if not client_is_loopback(request.client.host if request.client else None):
-            return secured(PlainTextResponse("wealthbraid only serves loopback clients", status_code=403))
-        if not host_allowed(request.headers.get("host"), port):
-            return secured(PlainTextResponse("Invalid host header", status_code=400))
-        return secured(await call_next(request))
+    class Guard(BaseMiddleware):
+        """Refuse what no handler may see, and put the security headers on every reply."""
 
-    @app.exception_handler(Exception)
-    async def server_error(request: Request, exc: Exception) -> Response:
-        return secured(PlainTextResponse("Internal Server Error", status_code=500))
+        async def process_request(self, request: Request) -> Any:
+            try:
+                response = refusal(request) or await self.get_response(request)
+            except Exception as exc:  # noqa: BLE001 - every failure needs the headers
+                response = failure(request, exc)
+            for name, value in SECURITY_HEADERS.items():
+                response.headers[name] = value
+            return response
+
+    app = BoltAPI(
+        middleware=[Guard],
+        error_formatter=_formatted_error,
+        openapi_config=OpenAPIConfig(title="wealthbraid", version="", enabled=False),
+        compression=False,  # no use on loopback, and pages that hold a secret token should not be compressed
+        enable_logging=False,
+    )
+
+    # The catch-all routes answer what django-bolt would otherwise answer itself, without the
+    # headers: OPTIONS, and the redirect of a path that ends with a slash.
+    @app.get("/{path:path}")
+    def unknown_page(request: Request) -> Any:
+        return without_slash(request) or JSON({"detail": "Not Found"}, status_code=404)
+
+    @app.post("/{path:path}")
+    def unknown_form(request: Request) -> Any:
+        return without_slash(request) or JSON({"detail": "Method Not Allowed"}, status_code=405)
+
+    @app.options("/")
+    @app.options("/{path:path}")
+    def options(request: Request) -> Any:
+        return JSON({"detail": "Method Not Allowed"}, status_code=405)
+
+    def without_slash(request: Request) -> Redirect | None:
+        # One leading slash, and the rest quoted: the target is always a path on this server.
+        path = unquote(request.path)
+        target = path.strip("/")
+        if not target or not path.endswith("/"):
+            return None
+        query = request.META.get("QUERY_STRING", "")
+        return Redirect(f"/{quote(target)}" + (f"?{query}" if query else ""), status_code=307)
+
+    @app.get("/static/{name}")
+    def static(request: Request) -> Any:
+        asset = assets.get(request.params["name"])
+        if asset is None:
+            raise HTTPException(404, "Not Found")
+        media_type = mimetypes.types_map.get(asset.suffix, "application/octet-stream")
+        return Response(asset.read_bytes(), media_type=f"{media_type}; charset=utf-8")
 
     @app.get("/favicon.ico")
-    def favicon() -> Response:
-        return Response(status_code=204)
+    def favicon(request: Request) -> Any:
+        return Response(b"", status_code=204)
 
-    @app.exception_handler(WealthbraidError)
-    async def domain_error(request: Request, exc: WealthbraidError) -> HTMLResponse:
-        status = {"not_found": 404, "policy": 403, "conflict": 409}.get(exc.code, 422)
-        return render(request, "error.html", {"error": exc, "state": None}, status_code=status)
-
-    @app.get("/", response_class=HTMLResponse)
-    def overview(request: Request) -> HTMLResponse:
+    @app.get("/")
+    def overview(request: Request) -> HTML:
         state = book.state()
         today = dt.datetime.now().astimezone().date()
         month_start, month_end = _month_bounds(today)
@@ -261,7 +427,7 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
             },
         )
 
-    def review_page(request: Request, *, error: str | None = None, status_code: int = 200) -> HTMLResponse:
+    def review_page(request: Request, *, error: str | None = None, status_code: int = 200) -> HTML:
         state = book.state()
         queue = review_queue(state)
         pending = [operation_view(state, state.operations[row["id"]]) for row in queue["pending_operations"]]
@@ -273,12 +439,13 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
             status_code=status_code,
         )
 
-    @app.get("/review", response_class=HTMLResponse)
-    def review(request: Request) -> HTMLResponse:
+    @app.get("/review")
+    def review(request: Request) -> HTML:
         return review_page(request)
 
-    @app.get("/operations", response_class=HTMLResponse)
-    def operations(request: Request, status: str | None = None) -> HTMLResponse:
+    @app.get("/operations")
+    def operations(request: Request) -> HTML:
+        status = request.query.get("status")
         state = book.state()
         ops = sorted(state.operations.values(), key=lambda op: op.record.seq, reverse=True)
         if status:
@@ -289,23 +456,18 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
             {"state": state, "operations": [operation_view(state, op) for op in ops], "status": status},
         )
 
-    @app.get("/operations/{operation_id}", response_class=HTMLResponse)
-    def operation_detail(request: Request, operation_id: str) -> HTMLResponse:
+    @app.get("/operations/{operation_id}")
+    def operation_detail(request: Request) -> HTML:
         state = book.state()
-        operation = state.operations.get(operation_id)
+        operation = state.operations.get(request.params["operation_id"])
         if operation is None:
             raise HTTPException(404, "operation not found")
         return render(request, "operation.html", {"state": state, "op": operation_view(state, operation)})
 
     @app.post("/operations/{operation_id}/decide")
-    def decide(
-        request: Request,
-        operation_id: str,
-        verdict: str = Form(...),
-        note: str = Form(""),
-        csrf: str = Form(...),
-    ) -> Response:
-        check_write(request, csrf)
+    def decide(request: Request) -> Any:
+        form = _form(request)
+        operation_id, verdict, note = request.params["operation_id"], _field(form, "verdict"), _field(form, "note", "")
         error = None
         try:
             book.decide(operation_id, actor=actor, verdict=verdict, note=note.strip() or None)
@@ -322,32 +484,27 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
                 {"state": state, "op": operation_view(state, operation), "error": error},
             )
         # Redirect to the id stored in the book, never to the raw path parameter.
-        return RedirectResponse(f"/operations/{operation.id}", status_code=303)
+        return Redirect(f"/operations/{operation.id}", status_code=303)
 
     @app.post("/review/reject-obsolete")
-    def reject_obsolete(request: Request, csrf: str = Form(...)) -> Response:
-        check_write(request, csrf)
+    def reject_obsolete(request: Request) -> Any:
         book.reject_obsolete(actor=actor)
-        return RedirectResponse("/review", status_code=303)
+        return Redirect("/review", status_code=303)
 
     @app.post("/review/approve-all")
-    def approve_all(
-        request: Request,
-        operation: Annotated[list[str] | None, Form()] = None,
-        note: str = Form(""),
-        csrf: str = Form(...),
-    ) -> Response:
+    def approve_all(request: Request) -> Any:
         # Approve the operations the page listed, never whatever is pending now:
         # a proposal that arrived after the page loaded has not been seen.
-        check_write(request, csrf)
+        form = _form(request)
+        note = _field(form, "note", "")
         try:
-            book.approve_many(operation or [], actor=actor, note=note.strip() or None)
+            book.approve_many(form.get("operation", []), actor=actor, note=note.strip() or None)
         except WealthbraidError as exc:
             return review_page(request, error=str(exc), status_code=409)
-        return RedirectResponse("/review", status_code=303)
+        return Redirect("/review", status_code=303)
 
-    @app.get("/lines", response_class=HTMLResponse)
-    def lines(request: Request) -> HTMLResponse:
+    @app.get("/lines")
+    def lines(request: Request) -> HTML:
         state = book.state()
         queue = review_queue(state)
         return render(
@@ -357,16 +514,15 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
         )
 
     @app.post("/lines/{line_id}/categorize")
-    def categorize_line(
-        request: Request, line_id: str, account: str = Form(...), note: str = Form(""), csrf: str = Form(...)
-    ) -> Response:
-        check_write(request, csrf)
+    def categorize_line(request: Request) -> Any:
+        form = _form(request)
+        account, note = _field(form, "account"), _field(form, "note", "")
         operation, _ = categorize(
             book,
             actor=actor,
             assignments=[
                 Assignment(
-                    line=line_id,
+                    line=request.params["line_id"],
                     account=account.strip(),
                     confidence=1.0,
                     rationale=note.strip() or "categorized in the web UI",
@@ -376,15 +532,16 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
         )
         if operation is not None:
             book.decide(operation.id, actor=actor, verdict="approve", note="entered by hand")
-        return RedirectResponse("/lines", status_code=303)
+        return Redirect("/lines", status_code=303)
 
-    @app.get("/reconciliations", response_class=HTMLResponse)
-    def reconciliations(request: Request) -> HTMLResponse:
+    @app.get("/reconciliations")
+    def reconciliations(request: Request) -> HTML:
         state = book.state()
         return render(request, "reconciliations.html", {"state": state, "rows": reconciliation_status(state)})
 
-    @app.get("/entries", response_class=HTMLResponse)
-    def entries(request: Request, account: str | None = None) -> HTMLResponse:
+    @app.get("/entries")
+    def entries(request: Request) -> HTML:
+        account = request.query.get("account")
         state = book.state()
         rows = [
             version
@@ -398,19 +555,18 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
             {"state": state, "entries": rows[:500], "account": account, "accounts": sorted(state.accounts)},
         )
 
-    @app.get("/trace/{record_id}", response_class=HTMLResponse)
-    def trace_page(request: Request, record_id: str) -> HTMLResponse:
+    @app.get("/trace/{record_id}")
+    def trace_page(request: Request) -> HTML:
         state = book.state()
-        return render(request, "trace.html", {"state": state, "t": trace(state, record_id)})
+        return render(request, "trace.html", {"state": state, "t": trace(state, request.params["record_id"])})
 
-    @app.get("/reports", response_class=HTMLResponse)
-    def reports(
-        request: Request, start: str | None = None, end: str | None = None, account: str | None = None
-    ) -> HTMLResponse:
+    @app.get("/reports")
+    def reports(request: Request) -> HTML:
+        account = request.query.get("account")
         state = book.state()
         today = dt.datetime.now().astimezone().date()
-        first = _parse_date(start, today.replace(month=1, day=1))
-        last = _parse_date(end, today)
+        first = _parse_date(request.query.get("start"), today.replace(month=1, day=1))
+        last = _parse_date(request.query.get("end"), today)
         explanation = None
         if account:
             explanation = explain_change(state, account=account, start=first, end=last)
@@ -430,14 +586,14 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
             },
         )
 
-    @app.get("/verify", response_class=HTMLResponse)
-    def verify(request: Request) -> HTMLResponse:
+    @app.get("/verify")
+    def verify(request: Request) -> HTML:
         return render(request, "verify.html", {"state": book.state(), "report": verify_book(book)})
 
     @app.get("/evidence/{evidence_id}")
-    def evidence(evidence_id: str) -> Response:
+    def evidence(request: Request) -> Response:
         state = book.state()
-        data = state.evidence.get(evidence_id)
+        data = state.evidence.get(request.params["evidence_id"])
         if data is None:
             raise HTTPException(404, "evidence not found")
         safe_name = "".join(ch for ch in data.filename if ch.isalnum() or ch in "._-") or "evidence"
@@ -448,3 +604,29 @@ def create_app(book: Book, *, port: int | None = None) -> FastAPI:  # noqa: PLR0
         )
 
     return app
+
+
+_served: BoltAPI | None = None
+
+
+def serve(book: Book, *, port: int) -> None:
+    """Serve a book on ``127.0.0.1`` until the process is told to stop. Call it from the main thread.
+
+    Args:
+        book: The book to serve.
+        port: The port to listen on.
+
+    Raises:
+        StorageError: If the server cannot run, for example because the port is taken.
+
+    """
+    global _served  # noqa: PLW0603 - django-bolt imports the application by name, from the setting BOLT_API
+    _served = create_app(book, port=port)
+    # The server handles Ctrl+C itself once it runs. Python's own handler would only note a Ctrl+C that
+    # comes just before that, and never act on it: the server does not return to Python until it stops.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    try:
+        # Its start-up banner goes nowhere: the command prints the address itself.
+        call_command("runbolt", host="127.0.0.1", port=port, no_admin=True, stdout=io.StringIO())
+    except RuntimeError as exc:
+        raise StorageError(f"could not serve on port {port}: {exc}") from exc
