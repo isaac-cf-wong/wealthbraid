@@ -82,8 +82,8 @@ def infer_tolerances(
         integers map to a tolerance of exactly zero.
 
     """
-    tolerances = _core.tolerances(quantities(postings), str(multiplier))
-    return {Commodity(code): Decimal(tolerance) for code, tolerance in tolerances.items()}
+    amounts = quantities(postings)
+    return _by_commodity(amounts, _core.tolerances(amounts, str(multiplier)))
 
 
 def residual(postings: Iterable[Posting]) -> dict[Commodity, Decimal]:
@@ -96,8 +96,14 @@ def residual(postings: Iterable[Posting]) -> dict[Commodity, Decimal]:
         A mapping of commodity to net quantity across the explicit postings.
 
     """
-    totals = _core.residual(quantities(postings))
-    return {Commodity(code): Decimal(total) for code, total in totals.items()}
+    amounts = quantities(postings)
+    return _by_commodity(amounts, _core.residual(amounts))
+
+
+def _by_commodity(amounts: list[tuple[str, str] | None], values: dict[str, str]) -> dict[Commodity, Decimal]:
+    """Key values by commodity, in the order in which the commodities first appear."""
+    codes = dict.fromkeys(amount[1] for amount in amounts if amount is not None)
+    return {Commodity(code): Decimal(values[code]) for code in codes}
 
 
 def balance_transaction(

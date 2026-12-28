@@ -123,6 +123,9 @@ impl Value {
 }
 
 /// Writes a float as Python's `repr` and `json` do.
+///
+/// Both languages write the fewest digits that read back as the same float. When two such texts are equally
+/// near, Python takes the one with an even last digit, and Rust's shortest form may not.
 pub(crate) fn python_float(number: f64) -> String {
     if number.is_nan() {
         return "NaN".to_owned();
@@ -135,15 +138,43 @@ pub(crate) fn python_float(number: f64) -> String {
         }
         .to_owned();
     }
-    if number == 0.0 || (1e-4..1e16).contains(&number.abs()) {
-        return format!("{number:?}");
-    }
-    let text = format!("{number:e}");
+    let shortest = format!("{number:e}");
+    let places = shortest.find('e').map_or(0, |end| {
+        let digits = shortest[..end].bytes().filter(u8::is_ascii_digit);
+        digits.count().saturating_sub(1)
+    });
+    // Rounds the exact value, a tie to the even digit. Next to a power of two the result can miss the float.
+    let nearest = format!("{number:.places$e}");
+    let text = if nearest.parse() == Ok(number) {
+        nearest
+    } else {
+        shortest
+    };
     let (digits, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+    if number == 0.0 || (1e-4..1e16).contains(&number.abs()) {
+        return positional(digits, exponent.parse().unwrap_or(0));
+    }
     match exponent.strip_prefix('-') {
         Some(exponent) => format!("{digits}e-{exponent:0>2}"),
         None => format!("{digits}e+{exponent:0>2}"),
     }
+}
+
+/// Writes `digits`, which have one digit before the point, times a power of ten without an exponent.
+fn positional(digits: &str, exponent: i32) -> String {
+    let (sign, digits) = match digits.strip_prefix('-') {
+        Some(digits) => ("-", digits),
+        None => ("", digits),
+    };
+    let mut digits = digits.replace('.', "");
+    let zeros = usize::try_from(-exponent).unwrap_or(0);
+    digits.insert_str(0, &"0".repeat(zeros));
+    let point = usize::try_from(exponent).unwrap_or(0) + 1;
+    while digits.len() <= point {
+        digits.push('0');
+    }
+    digits.insert(point, '.');
+    format!("{sign}{digits}")
 }
 
 fn write_string(text: &str, out: &mut String) {
@@ -206,6 +237,32 @@ mod tests {
             object.to_canonical_json(),
             "{\"B\":0,\"\u{ffff}\":1,\"\u{1f600}\":2}"
         );
+    }
+
+    #[test]
+    fn floats_are_written_as_python_writes_them() {
+        // The first two are ties between two shortest texts; next to 2**-44 the nearest text is another float.
+        for text in [
+            "1234129035280083.2",
+            "-2062269513127268.2",
+            "5.684341886080802e-14",
+            "9007199254740992.0",
+            "9999999999999998.0",
+            "1e+16",
+            "1.2345e+22",
+            "0.0001",
+            "0.00012345",
+            "1e-05",
+            "5e-324",
+            "1.7976931348623157e+308",
+            "0.1",
+            "-0.0",
+            "0.0",
+            "100.0",
+            "12.5",
+        ] {
+            assert_eq!(text.parse().map(python_float).as_deref(), Ok(text));
+        }
     }
 
     #[test]

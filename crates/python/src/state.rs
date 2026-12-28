@@ -126,7 +126,7 @@ impl Proposal {
 
 /// The state of a book, which follows from its records.
 #[pyclass]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct BookState(pub State);
 
 fn unknown(id: &str) -> PyErr {
@@ -162,6 +162,11 @@ impl BookState {
     #[new]
     fn new() -> Self {
         Self::default()
+    }
+
+    /// A state of its own that starts as this one.
+    fn copy(&self) -> Self {
+        self.clone()
     }
 
     /// Add the next record, and return the issues that it raises.

@@ -12,8 +12,12 @@ from parity_state import Clock, plain, play, report, snapshot, start
 
 from wealthbraid.book.book import Book
 
-# Written by v0.2.0. Never regenerate it from the current code.
-CASES = json.loads((Path(__file__).parents[1] / "data" / "states_v0_2_0.json").read_text(encoding="utf-8"))
+# Written by v0.2.0: an ordinary book, and random ones with forged records. Never regenerate them from the current code.
+CASES = [
+    case
+    for name in ("ordinary_book_v0_2_0.json", "states_v0_2_0.json")
+    for case in json.loads((Path(__file__).parents[1] / "data" / name).read_text(encoding="utf-8"))
+]
 
 
 def _describe(book: Book) -> dict:

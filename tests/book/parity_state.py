@@ -1,6 +1,6 @@
 """Operations on a book and a description of its state, for comparing versions.
 
-``tests/data/states_v0_2_0.json`` holds what v0.2.0 made of them. This module therefore uses only names
+``tests/data`` holds what v0.2.0 made of them. This module therefore uses only names
 that v0.2.0 has.
 """
 

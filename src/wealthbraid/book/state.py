@@ -152,6 +152,17 @@ class _Records(Sequence[Record]):
             record = self._items[place] = self._load(place)
         return record
 
+    def __eq__(self, other: object) -> bool:
+        return list(self) == list(other) if isinstance(other, _Records | list) else NotImplemented
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return repr(list(self))
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return list, (list(self),)
+
 
 class _View[T](Mapping[str, T]):
     """Items by record id, each created when it is first used."""
@@ -178,12 +189,15 @@ class _View[T](Mapping[str, T]):
     def __repr__(self) -> str:
         return repr(dict(self))
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        return dict, (dict(self),)
+
 
 class BookState:
     """Everything derivable from a record log.
 
-    The mappings and lists show the state as it was when they were asked for;
-    after :meth:`apply`, ask for them again.
+    The mappings, lists and ledgers show the state as it was when they were
+    asked for; after :meth:`apply`, ask for them again.
     """
 
     def __init__(self, core: _core.BookState | None = None) -> None:
@@ -195,6 +209,10 @@ class BookState:
         """
         self._core = _core.BookState() if core is None else core
         self._cache: dict[str, Any] = {}
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Pickle and copy a state as its records, from which all of it follows."""
+        return BookState.from_records, (list(self.records),)
 
     def _cached[T](self, name: str, build: Callable[[], T]) -> T:
         if name not in self._cache:
@@ -229,7 +247,10 @@ class BookState:
             The issues this record raised (also appended to :attr:`issues`).
 
         """
-        self._cache.clear()
+        if self._cache:
+            # What was handed out still reads from the core that it was made from.
+            self._core = self._core.copy()
+            self._cache = {}
         return [Issue(record_id, message) for record_id, message, _ in self._core.apply(record.to_core())]
 
     # -- contents -----------------------------------------------------------
@@ -237,8 +258,9 @@ class BookState:
     @property
     def records(self) -> Sequence[Record]:
         """All records, in log order."""
+        core = self._core
         return self._cached(
-            "records", lambda: _Records(self._core.count(), lambda place: Record.from_core(self._core.record(place)))
+            "records", lambda: _Records(core.count(), lambda place: Record.from_core(core.record(place)))
         )
 
     @property
@@ -251,8 +273,8 @@ class BookState:
         """The records that pass the integrity checks."""
 
         def build() -> _View[Record]:
-            places = self._core.places()
-            return _View(places, lambda record_id: self.records[places[record_id]])
+            places, records = self._core.places(), self.records
+            return _View(places, lambda record_id: records[places[record_id]])
 
         return self._cached("by_id", build)
 
@@ -279,45 +301,49 @@ class BookState:
     @property
     def evidence(self) -> Mapping[str, EvidenceData]:
         """The recorded documents, by record id."""
+        core = self._core
         return self._cached(
             "evidence",
-            lambda: _View(self._core.evidence_ids(), lambda key: EvidenceData.model_validate(self._core.evidence(key))),
+            lambda: _View(core.evidence_ids(), lambda key: EvidenceData.model_validate(core.evidence(key))),
         )
 
     @property
     def lines(self) -> Mapping[str, LineData]:
         """The current statement lines."""
+        core = self._core
         return self._cached(
             "lines",
-            lambda: _View(self._core.line_ids(), lambda key: LineData.model_validate(self._core.line(key))),
+            lambda: _View(core.line_ids(), lambda key: LineData.model_validate(core.line(key))),
         )
 
     @property
     def entries(self) -> Mapping[str, EntryVersion]:
         """The current version of every entry."""
+        core = self._core
 
         def load(entry_id: str) -> EntryVersion:
-            origin, data, history = self._core.entry(entry_id)
+            origin, data, history = core.entry(entry_id)
             return EntryVersion(entry_id, origin, EntryData.model_validate(data), history)
 
-        return self._cached("entries", lambda: _View(self._core.entry_ids(), load))
+        return self._cached("entries", lambda: _View(core.entry_ids(), load))
 
     @property
     def operations(self) -> Mapping[str, OperationState]:
         """All operations."""
+        core, records = self._core, self.records
 
         def load(operation_id: str) -> OperationState:
-            record, decision, applied, data, status, sensitive = self._core.operation(operation_id)
+            record, decision, applied, data, status, sensitive = core.operation(operation_id)
             return OperationState(
-                record=self.records[record],
+                record=records[record],
                 data=OperationData.model_validate(data),
-                decision=None if decision is None else self.records[decision],
-                applied=None if applied is None else self.records[applied],
+                decision=None if decision is None else records[decision],
+                applied=None if applied is None else records[applied],
                 status=status,
                 sensitive=sensitive,
             )
 
-        return self._cached("operations", lambda: _View(self._core.operation_ids(), load))
+        return self._cached("operations", lambda: _View(core.operation_ids(), load))
 
     @property
     def evidence_by_sha(self) -> Mapping[str, str]:
@@ -473,12 +499,12 @@ class BookState:
 
         """
         core = self._core.ledger(start and start.isoformat(), end and end.isoformat())
-        entries = self.sorted_entries
+        order, entries = self._core.sorted_entries(), self.entries
 
         def transactions() -> list[Transaction]:
             return [
                 version.transaction
-                for version in entries()
+                for version in map(entries.__getitem__, order)
                 if (start is None or version.data.date >= start) and (end is None or version.data.date <= end)
             ]
 
