@@ -156,3 +156,61 @@ def test_inputs_that_are_nested_too_deeply_are_refused(book, depth):
     with pytest.raises(ValidationError, match=r"^invalid operation: .*(nested too deeply|depth exceeded)"):
         _propose(book, OPEN, inputs={"x": value})
     assert not book.state().records
+
+
+# Each has a date or a decimal, and refers to an account (0), a document (1), or a line (2).
+LINE = {
+    "account": "Assets:Bank",
+    "date": "2026-01-02",
+    "amount": "1.50",
+    "commodity": "EUR",
+    "fingerprint": "f",
+    "row": 1,
+}
+BALANCE = {"statement_balance": "1.50", "ledger_balance": "0.00", "difference": "1.50"}
+POSTINGS = [_posting("1.50"), {**_posting("-1.50"), "account": "Equity:Opening"}]
+REFERRING = [
+    ("line", {**LINE, "evidence": "$1"}),
+    ("entry", {"date": "2026-01-02", "postings": POSTINGS, "lines": ["$2"]}),
+    ("entry", {"date": "2026-01-02", "postings": POSTINGS, "evidence": ("$1",)}),
+    ("correction", {"target": "$0", "replacement": {"account": "Assets:Bank", "date": "2026-01-02"}, "reason": "r"}),
+    ("correction", {"target": "$2", "replacement": {**LINE, "evidence": "$1", "row": 2}, "reason": "r"}),
+    (
+        "reconciliation",
+        {"account": "Assets:Bank", "date": "2026-01-02", "commodity": "EUR", **BALANCE, "unmatched_lines": ["$2"]},
+    ),
+]
+
+
+def _typed(value):
+    """Return data with its dates and amounts as Python objects."""
+    if isinstance(value, dict):
+        return {key: _typed(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_typed(item) for item in value]
+    return {"2026-01-02": DAY, "1.50": Decimal("1.50"), "-1.50": Decimal("-1.50")}.get(value, value)
+
+
+@pytest.mark.parametrize(("kind", "data"), REFERRING)
+def test_a_change_that_refers_takes_dates_and_decimals_like_text(tmp_path, kind, data):
+    """v0.2.0 raised TypeError for the objects, unless the reference was in a tuple."""
+    line = {"kind": "line", "data": {**LINE, "evidence": "$1", "fingerprint": "g"}}
+    other = {"kind": "account.open", "data": {"account": "Equity:Opening", "date": "2026-01-02"}}
+    before = [OPEN, {"kind": "evidence", "data": EVIDENCE}, line, other]
+    lines = []
+    for number, value in enumerate((data, _typed(data))):
+        book = start(tmp_path / str(number), Clock())
+        assert _propose(book, *before, {"kind": kind, "data": value}).status == "applied"
+        lines.append([record.to_line() for record in book.store.read_records()])
+    assert lines[0] == lines[1]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("description", Decimal("1.50")), ("evidence", ["$1"]), ("evidence", ("$1",))]
+)
+def test_a_line_that_refers_still_takes_no_other_object_as_text(book, field, value):
+    line = {**LINE, "evidence": "$1", "date": DAY, field: value}
+    changes = [OPEN, {"kind": "evidence", "data": EVIDENCE}, {"kind": "line", "data": line}]
+    with pytest.raises(ValidationError) as caught:
+        _propose(book, *changes)
+    assert str(caught.value) == f"invalid line data: {field}: Input should be a valid string"

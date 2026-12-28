@@ -318,7 +318,13 @@ def _typed_change(index: int, raw: Any) -> ChangeData:
     if _refers(change.data):
         # Checked when the proposal is tried, once the ids are known.
         return change
-    return change.model_copy(update={"data": dump_data(parse_data(RecordKind(change.kind), change.data))})
+    kind, data = RecordKind(change.kind), change.data
+    evidence = data.get("evidence")
+    if kind is RecordKind.LINE and isinstance(evidence, str) and _refers({"evidence": evidence}):
+        # The only field with a reference that must look like an id already.
+        known = dump_data(parse_data(kind, {**data, "evidence": "evd_"}))
+        return change.model_copy(update={"data": {**known, "evidence": evidence}})
+    return change.model_copy(update={"data": dump_data(parse_data(kind, data))})
 
 
 def _refers(data: Mapping[str, Any]) -> bool:
