@@ -224,3 +224,22 @@ class Record:
         """
         record_id, seq, prev, kind, recorded_at, actor, operation, data, v = fields
         return cls(record_id, seq, prev, RecordKind(kind), recorded_at, actor, operation, data, v)
+
+    def to_core(self) -> _core.RecordFields:
+        """Return the fields as the compiled core takes them.
+
+        Returns:
+            The fields, in the order of this class.
+
+        """
+        return (
+            self.id,
+            self.seq,
+            self.prev,
+            self.kind.value,
+            self.recorded_at,
+            self.actor,
+            self.operation,
+            self.data,
+            self.v,
+        )

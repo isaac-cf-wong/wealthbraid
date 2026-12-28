@@ -21,7 +21,7 @@ The work is done by the compiled core; this module is its Python interface.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -203,7 +203,7 @@ class RecordStore:
             A :class:`PendingAppend` bound to the current head.
 
         """
-        return PendingAppend(self._core.begin(recorded_at or format_timestamp(self._clock())))
+        return PendingAppend(self._core.begin(recorded_at or self._now()))
 
     # -- evidence ---------------------------------------------------------
 
@@ -254,6 +254,90 @@ class RecordStore:
 
         """
         return self._core.read_evidence(sha256)
+
+    # -- the whole book ---------------------------------------------------
+
+    def replay(self, *, at: str | None = None) -> _core.BookState:
+        """Fold the log into state; :class:`~wealthbraid.book.state.BookState` wraps the result.
+
+        Args:
+            at: Stop after this record id, if given.
+
+        Returns:
+            The core's state.
+
+        Raises:
+            NotFoundError: If ``at`` is not a record in the log.
+            IntegrityError: If a line is not a complete, valid record.
+
+        """
+        return self._core.state(at)
+
+    def verify(self) -> tuple[int, str | None, list[tuple[str, str | None, str]]]:
+        """Audit the log and the evidence; see :func:`~wealthbraid.book.verify.verify_book`.
+
+        Returns:
+            The number of records, the head record id, and the check, record and message of each problem.
+
+        """
+        return self._core.verify()
+
+    # The caller must hold :meth:`lock` for the following.
+
+    def propose(self, proposal: _core.Proposal, *, auto_apply: bool) -> str:
+        """Store a proposal, and apply it when that is allowed.
+
+        Args:
+            proposal: The checked proposal.
+            auto_apply: Whether changes that need no person may be applied at once.
+
+        Returns:
+            The operation id.
+
+        """
+        return self._core.propose(proposal, self._now(), auto_apply)
+
+    def decide(self, operation_id: str, *, actor: str, verdict: str, note: str | None) -> None:
+        """Approve or reject a pending operation.
+
+        Args:
+            operation_id: The operation id.
+            actor: The deciding human.
+            verdict: ``"approve"`` or ``"reject"``.
+            note: An optional note.
+
+        """
+        self._core.decide(operation_id, self._now(), actor, verdict, note)
+
+    def approve_many(self, operation_ids: Sequence[str], *, actor: str, note: str | None) -> list[str]:
+        """Approve several pending operations, or none of them.
+
+        Args:
+            operation_ids: The operation ids.
+            actor: The deciding human.
+            note: An optional note.
+
+        Returns:
+            The approved operation ids, in proposal order.
+
+        """
+        return self._core.approve_many(list(operation_ids), self._now(), actor, note)
+
+    def reject_obsolete(self, *, actor: str, note: str | None) -> list[str]:
+        """Reject every pending operation that can no longer apply.
+
+        Args:
+            actor: The deciding human.
+            note: An optional note.
+
+        Returns:
+            The rejected operation ids, in proposal order.
+
+        """
+        return self._core.reject_obsolete(self._now(), actor, note)
+
+    def _now(self) -> str:
+        return format_timestamp(self._clock())
 
 
 class PendingAppend:

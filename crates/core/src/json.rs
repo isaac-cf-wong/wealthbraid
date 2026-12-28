@@ -1,12 +1,15 @@
 //! Reading JSON as Python's `json` module reads it.
 //!
 //! Books were written by Python, and a line that Python could read must stay readable. The parser
-//! therefore keeps each number's text, takes `NaN` and the infinities, and lets the last of several
+//! therefore keeps every digit of an integer, writes other numbers as Python does, takes `NaN` and the infinities, and lets the last of several
 //! equal keys win. It refuses escapes for unpaired surrogates, which no record can hold.
 
 use std::fmt;
 
-use crate::canonical::{MAX_DEPTH, Value};
+use crate::canonical::{MAX_DEPTH, Value, python_float};
+
+/// Python refuses to read integers with more digits than this from text.
+pub(crate) const MAX_INTEGER_DIGITS: usize = 4300;
 
 /// Why a text is not JSON.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,10 +240,12 @@ impl Parser<'_> {
         if self.take("-") && self.take("Infinity") {
             return Ok(Value::Number("-Infinity".to_owned()));
         }
+        let digits = self.position;
         // A leading zero stands alone: "01" is a 0 followed by unexpected text.
         if !self.take("0") && !self.digits() {
             return Err(self.error("expected a digit"));
         }
+        let mut whole = self.position;
         if self.take(".") && !self.digits() {
             return Err(self.error("expected a digit"));
         }
@@ -250,7 +255,19 @@ impl Parser<'_> {
                 return Err(self.error("expected a digit"));
             }
         }
-        Ok(Value::Number(self.text[start..self.position].to_owned()))
+        let text = &self.text[start..self.position];
+        if self.position > whole {
+            // Every number of this form is one that Rust reads, too.
+            let number = text.parse().map_err(|_| self.error("expected a number"))?;
+            return Ok(Value::Number(python_float(number)));
+        }
+        whole -= digits;
+        if whole > MAX_INTEGER_DIGITS {
+            return Err(self.error("Exceeds the limit (4300 digits) for integers"));
+        }
+        // An integer has no negative zero.
+        let text = if text == "-0" { "0" } else { text };
+        Ok(Value::Number(text.to_owned()))
     }
 }
 
@@ -282,6 +299,29 @@ mod tests {
         );
         assert_eq!(canonical(r#""\u00e9\/\ud83d\ude00""#), "\"é/\u{1f600}\"");
         assert_eq!(canonical(r#"{"a":1,"b":2,"a":3}"#), r#"{"a":3,"b":2}"#);
+    }
+
+    #[test]
+    fn numbers_are_written_as_python_writes_them() {
+        for (text, expected) in [
+            ("-0", "0"),
+            ("-0.0", "-0.0"),
+            ("1.50", "1.5"),
+            ("1E5", "100000.0"),
+            ("0.0001", "0.0001"),
+            ("0.00001234", "1.234e-05"),
+            ("1e15", "1000000000000000.0"),
+            ("-1e16", "-1e+16"),
+            ("1.5e300", "1.5e+300"),
+            ("1e999", "Infinity"),
+            ("-1e999", "-Infinity"),
+        ] {
+            assert_eq!(canonical(text), expected);
+        }
+        let longest = "9".repeat(4300);
+        assert_eq!(canonical(&longest), longest);
+        assert!(canonical(&format!("-{longest}")).starts_with("-9"));
+        assert!(canonical(&format!("{longest}9")).contains("Exceeds the limit"));
     }
 
     #[test]

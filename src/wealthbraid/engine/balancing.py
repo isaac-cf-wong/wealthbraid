@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from decimal import Decimal
 
+from wealthbraid import _core
 from wealthbraid.engine.errors import (
     AmbiguousBalanceError,
     BalanceError,
@@ -26,14 +27,48 @@ from wealthbraid.engine.errors import (
 from wealthbraid.engine.money import Amount, Commodity
 from wealthbraid.engine.transaction import Posting, Transaction
 
-_ZERO = Decimal(0)
-_DEFAULT_TOLERANCE_MULTIPLIER = Decimal("0.5")
+DEFAULT_TOLERANCE_MULTIPLIER = Decimal("0.5")
+
+
+def quantities(postings: Iterable[Posting]) -> list[tuple[str, str] | None]:
+    """Return the postings' amounts in the form that the compiled core takes.
+
+    Args:
+        postings: The postings.
+
+    Returns:
+        A quantity and a commodity code per posting, or ``None`` where the amount is elided.
+
+    """
+    amounts = (posting.amount for posting in postings)
+    return [None if amount is None else (str(amount.quantity), amount.commodity.code) for amount in amounts]
+
+
+def with_inferred(transaction: Transaction, inferred: tuple[str, str] | None) -> Transaction:
+    """Fill in the amount that the compiled core inferred.
+
+    Args:
+        transaction: A transaction that balances.
+        inferred: The quantity and commodity code of its elided amount, if it has one.
+
+    Returns:
+        The transaction with an amount on every posting.
+
+    """
+    if inferred is None:
+        return transaction
+    amount = Amount.of(*inferred)
+    return transaction.with_postings(
+        tuple(
+            posting if posting.amount is not None else posting.with_amount(amount) for posting in transaction.postings
+        )
+    )
 
 
 def infer_tolerances(
     postings: Iterable[Posting],
     *,
-    multiplier: Decimal = _DEFAULT_TOLERANCE_MULTIPLIER,
+    multiplier: Decimal = DEFAULT_TOLERANCE_MULTIPLIER,
 ) -> dict[Commodity, Decimal]:
     """Infer a per-commodity balancing tolerance from posting precision.
 
@@ -47,18 +82,8 @@ def infer_tolerances(
         integers map to a tolerance of exactly zero.
 
     """
-    max_digits: dict[Commodity, int] = {}
-    for posting in postings:
-        if posting.amount is None:
-            continue
-        commodity = posting.amount.commodity
-        digits = posting.amount.fractional_digits
-        max_digits[commodity] = max(max_digits.get(commodity, 0), digits)
-
-    tolerances: dict[Commodity, Decimal] = {}
-    for commodity, digits in max_digits.items():
-        tolerances[commodity] = _ZERO if digits == 0 else multiplier * Decimal(1).scaleb(-digits)
-    return tolerances
+    amounts = quantities(postings)
+    return _by_commodity(amounts, _core.tolerances(amounts, str(multiplier)))
 
 
 def residual(postings: Iterable[Posting]) -> dict[Commodity, Decimal]:
@@ -71,19 +96,20 @@ def residual(postings: Iterable[Posting]) -> dict[Commodity, Decimal]:
         A mapping of commodity to net quantity across the explicit postings.
 
     """
-    totals: dict[Commodity, Decimal] = {}
-    for posting in postings:
-        if posting.amount is None:
-            continue
-        commodity = posting.amount.commodity
-        totals[commodity] = totals.get(commodity, _ZERO) + posting.amount.quantity
-    return totals
+    amounts = quantities(postings)
+    return _by_commodity(amounts, _core.residual(amounts))
+
+
+def _by_commodity(amounts: list[tuple[str, str] | None], values: dict[str, str]) -> dict[Commodity, Decimal]:
+    """Key values by commodity, in the order in which the commodities first appear."""
+    codes = dict.fromkeys(amount[1] for amount in amounts if amount is not None)
+    return {Commodity(code): Decimal(values[code]) for code in codes}
 
 
 def balance_transaction(
     transaction: Transaction,
     *,
-    multiplier: Decimal = _DEFAULT_TOLERANCE_MULTIPLIER,
+    multiplier: Decimal = DEFAULT_TOLERANCE_MULTIPLIER,
 ) -> Transaction:
     """Return a balanced copy of ``transaction``, inferring any elided amount.
 
@@ -106,41 +132,11 @@ def balance_transaction(
         BalanceError: If the transaction does not balance within tolerance.
 
     """
-    postings = list(transaction.postings)
-    elided = transaction.elided_postings
-    if len(elided) > 1:
-        raise AmbiguousBalanceError(f"Transaction has {len(elided)} postings without an amount; at most one is allowed")
-
-    tolerances = infer_tolerances(postings, multiplier=multiplier)
-    totals = residual(postings)
-
-    if elided:
-        index = elided[0]
-        outstanding = {commodity: qty for commodity, qty in totals.items() if qty != _ZERO}
-        if len(outstanding) != 1:
-            raise UnresolvedElidedAmountError(
-                "Cannot infer an elided posting amount: the residual "
-                f"{'is empty' if not outstanding else 'spans multiple commodities'}"
-            )
-        commodity, quantity = next(iter(outstanding.items()))
-        postings[index] = postings[index].with_amount(Amount(-quantity, commodity))
-        totals[commodity] = _ZERO
-
-    imbalances = {
-        commodity: quantity
-        for commodity, quantity in totals.items()
-        if abs(quantity) > tolerances.get(commodity, _ZERO)
-    }
-    if imbalances:
-        details = ", ".join(
-            f"{quantity} {commodity}" for commodity, quantity in sorted(imbalances.items(), key=lambda kv: kv[0].code)
-        )
-        raise BalanceError(f"Transaction does not balance; residual: {details}")
-
-    return transaction.with_postings(tuple(postings))
+    inferred = _core.balance(quantities(transaction.postings), str(multiplier))
+    return with_inferred(transaction, inferred)
 
 
-def is_balanced(transaction: Transaction, *, multiplier: Decimal = _DEFAULT_TOLERANCE_MULTIPLIER) -> bool:
+def is_balanced(transaction: Transaction, *, multiplier: Decimal = DEFAULT_TOLERANCE_MULTIPLIER) -> bool:
     """Report whether a transaction balances (allowing elided inference).
 
     Args:

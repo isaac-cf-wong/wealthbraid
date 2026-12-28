@@ -11,10 +11,10 @@ dropped, keeping conversions explicit.
 from __future__ import annotations
 
 import datetime as dt
-from collections import defaultdict, deque
 from dataclasses import dataclass
 from decimal import Decimal
 
+from wealthbraid import _core
 from wealthbraid.engine.inventory import Inventory
 from wealthbraid.engine.money import Amount, Commodity
 
@@ -58,7 +58,10 @@ class PriceDB:
             prices: Optional initial prices.
 
         """
-        self._prices: list[Price] = list(prices) if prices else []
+        self._prices: list[Price] = []
+        self._core = _core.Prices()
+        for price in prices or ():
+            self.add(price)
 
     def add(self, price: Price) -> None:
         """Add a price record.
@@ -67,6 +70,7 @@ class PriceDB:
             price: The price to add.
 
         """
+        self._core.add(price.date.isoformat(), price.base.code, (str(price.rate.quantity), price.quote.code))
         self._prices.append(price)
 
     def prices(self) -> list[Price]:
@@ -116,20 +120,10 @@ class PriceDB:
             The steps in order (empty when ``base == quote``), or None if no path exists.
 
         """
-        if base == quote:
-            return []
-        adjacency = self._adjacency(on)
-        queue: deque[tuple[Commodity, list[RateStep]]] = deque([(base, [])])
-        visited = {base}
-        while queue:
-            node, steps = queue.popleft()
-            if node == quote:
-                return steps
-            for neighbour in sorted(adjacency[node], key=lambda c: c.code):
-                if neighbour not in visited:
-                    visited.add(neighbour)
-                    queue.append((neighbour, [*steps, adjacency[node][neighbour]]))
-        return None
+        steps = self._core.path(base.code, quote.code, on.isoformat())
+        if steps is None:
+            return None
+        return [RateStep(Decimal(rate), self._prices[place]) for rate, place in steps]
 
     def latest(self, on: dt.date) -> dict[tuple[Commodity, Commodity], Price]:
         """Return the most recent price for each ``(base, quote)`` pair on or before a date.
@@ -141,36 +135,8 @@ class PriceDB:
             The latest price per directed pair.
 
         """
-        best: dict[tuple[Commodity, Commodity], Price] = {}
-        for price in self._prices:
-            if price.date > on:
-                continue
-            key = (price.base, price.quote)
-            if key not in best or price.date > best[key].date:
-                best[key] = price
-        return best
-
-    def _adjacency(self, on: dt.date) -> dict[Commodity, dict[Commodity, RateStep]]:
-        """Build the rate graph from the most recent prices as of a date.
-
-        Direct edges use the latest ``base → quote`` price; inverse edges are
-        added only where no direct edge already exists.
-
-        Args:
-            on: The as-of date.
-
-        Returns:
-            A mapping of commodity to its neighbours and the step to each.
-
-        """
-        best = self.latest(on)
-        adjacency: dict[Commodity, dict[Commodity, RateStep]] = defaultdict(dict)
-        for (edge_base, edge_quote), price in best.items():
-            adjacency[edge_base][edge_quote] = RateStep(price.rate.quantity, price)
-        for (edge_base, edge_quote), price in best.items():
-            if price.rate.quantity != 0 and edge_base not in adjacency[edge_quote]:
-                adjacency[edge_quote][edge_base] = RateStep(_ONE / price.rate.quantity, price)
-        return adjacency
+        newest = (self._prices[place] for place in self._core.latest(on.isoformat()))
+        return {(price.base, price.quote): price for price in newest}
 
 
 @dataclass(frozen=True)
