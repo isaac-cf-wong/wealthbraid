@@ -204,12 +204,16 @@ def test_bad_requests_are_refused_before_any_handler_runs(server, case):
         ("X-Forwarded-For", ["127.0.0.1", "192.168.1.20"], 403),
         ("X-Forwarded-For", ["192.168.1.20", "127.0.0.1"], 403),
         ("X-Real-IP", ["127.0.0.1", "192.168.1.20"], 403),
-        # Not wanted, but django-bolt does not show the first address; docs/architecture.md says so.
+        # One header with several addresses is checked in full, also when it is the last of two.
+        ("X-Forwarded-For", ["192.168.1.20, ::1"], 403),
+        ("X-Forwarded-For", ["::1", "192.168.1.20, ::1"], 403),
+        ("X-Real-IP", ["192.168.1.20, 127.0.0.1"], 403),
+        # Not wanted, but django-bolt does not show the first header; docs/architecture.md says so.
         ("X-Forwarded-For", ["192.168.1.20", "::1"], 200),
         ("X-Real-IP", ["192.168.1.20", "127.0.0.1"], 200),
     ],
 )
-def test_repeated_forwarding_headers_are_checked_as_far_as_documented(server, name, values, status):
+def test_forwarding_headers_are_checked_as_far_as_documented(server, name, values, status):
     lines = [f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{server.port}", *(f"{name}: {value}" for value in values)]
     with socket.create_connection(("127.0.0.1", server.port), timeout=20) as connection:
         connection.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
