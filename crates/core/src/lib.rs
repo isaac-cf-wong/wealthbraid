@@ -5,8 +5,10 @@
 
 pub mod canonical;
 pub mod decimal;
+pub mod engine;
 pub mod json;
 mod lock;
+pub mod message;
 pub mod record;
 pub mod store;
 
