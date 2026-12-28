@@ -11,8 +11,12 @@ on:
 
 jobs:
     analyze:
-        name: Analyze
+        name: Analyze (${{ matrix.language }})
         runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                language: [python, rust]
         permissions:
             security-events: write
             actions: read
@@ -24,11 +28,13 @@ jobs:
             - name: Initialize CodeQL
               uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
               with:
-                  languages: python
+                  languages: ${{ matrix.language }}
+                  # Neither language needs a build to be analysed.
+                  build-mode: none
                   queries: security-and-quality
-
-            - name: Autobuild
-              uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
 
             - name: Perform CodeQL Analysis
               uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+              with:
+                  # Fixed, so that runs called by the scheduled release count as the same analysis.
+                  category: /language:${{ matrix.language }}
