@@ -499,12 +499,12 @@ class BookState:
 
         """
         core = self._core.ledger(start and start.isoformat(), end and end.isoformat())
-        order, entries = self._core.sorted_entries(), self.entries
+        order, entries = self._core.sorted_entries, self.entries
 
         def transactions() -> list[Transaction]:
             return [
                 version.transaction
-                for version in map(entries.__getitem__, order)
+                for version in map(entries.__getitem__, order())
                 if (start is None or version.data.date >= start) and (end is None or version.data.date <= end)
             ]
 

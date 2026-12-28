@@ -5,7 +5,7 @@
 //! record before it, is left out entirely. So a damaged book still loads and can be examined, but its
 //! numbers never rest on tampered records.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::canonical::Value;
 use crate::chain::integrity_problem;
@@ -1014,7 +1014,7 @@ impl State {
     /// The current entries by day, and in the order of the log within a day.
     #[must_use]
     pub fn sorted_entries(&self) -> Vec<&Entry> {
-        let places: BTreeMap<&str, usize> = (self.records.iter().enumerate())
+        let places: HashMap<&str, usize> = (self.records.iter().enumerate())
             .map(|(place, record)| (record.id.as_str(), place))
             .collect();
         let mut entries: Vec<&Entry> = self.entries.values().collect();
