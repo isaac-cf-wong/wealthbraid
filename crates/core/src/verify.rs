@@ -204,6 +204,8 @@ fn is_file(path: &Path) -> Result<bool, Error> {
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
             Ok(false)
         }
+        // What may not be looked at must not pass as checked.
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => Err(at(path)(error)),
         // A link that leads back to itself has no portable name here.
         Err(_) if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) => {
             Ok(false)

@@ -266,8 +266,10 @@ pub fn propose(
     let actor = proposal.actor;
     let mut state = writable_state(store)?;
     let mut payload = proposal.payload.clone();
-    if let (Value::Object(members), Some(head)) = (&mut payload, state.records.last()) {
-        members.push(("base".to_owned(), Value::String(head.id.clone())));
+    if let Value::Object(members) = &mut payload {
+        members.retain(|(name, _)| name != "base");
+        let head = state.records.last();
+        members.extend(head.map(|head| ("base".to_owned(), Value::String(head.id.clone()))));
         payload = Value::object(std::mem::take(members));
     }
     let changes = changes(&payload);
