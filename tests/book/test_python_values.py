@@ -85,7 +85,7 @@ def test_a_change_that_is_malformed_is_named(book):
         _propose(book, OPEN, {"kind": "nonsense", "data": {"date": DAY}})
 
 
-@pytest.mark.parametrize("text", [DAY, Decimal("1.5"), Path("a"), {1}])
+@pytest.mark.parametrize("text", [DAY, (DAY,), Decimal("1.5"), Path("a"), {1}])
 @pytest.mark.parametrize("container", [list, tuple])
 def test_a_text_field_takes_no_other_object_beside_a_reference(book, container, text):
     """v0.2.0 raised TypeError when the reference was in a list."""
