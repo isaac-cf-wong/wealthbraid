@@ -335,7 +335,7 @@ def _refers(data: Mapping[str, Any]) -> bool:
 
     """
     try:
-        json.dumps(data)
+        json.dumps(data, allow_nan=False)
         return _core.has_references(_without_tuples(data))
     except (TypeError, ValueError, RecursionError):
         return False

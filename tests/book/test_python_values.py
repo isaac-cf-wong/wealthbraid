@@ -132,3 +132,27 @@ def test_an_integer_that_python_does_not_write_is_refused(book):
         with pytest.raises(ValidationError, match=r"^invalid operation: Exceeds the limit \(4300 digits\)"):
             _propose(book, OPEN, inputs={"x": number})
     assert _propose(book, OPEN, inputs={"x": 10**4299}).status == "applied"
+
+
+@pytest.mark.parametrize("number", ["nan", "inf", "-inf"])
+@pytest.mark.parametrize("container", [list, tuple])
+def test_a_number_that_json_cannot_hold_is_refused_beside_a_reference(book, container, number):
+    note = {"subjects": container(["$0"]), "text": "t", "confidence": float(number)}
+    with pytest.raises(ValidationError, match=r"invalid note data: confidence: Input should be (less|greater) than"):
+        _propose(book, OPEN, {"kind": "note", "data": note})
+    entry = {"date": "2026-01-02", "postings": [_posting("1"), _posting("-1")], "payee": float(number)}
+    entry["evidence"] = container(["$1"])
+    with pytest.raises(ValidationError, match="invalid entry data: payee: Input should be a valid string"):
+        _propose(book, OPEN, {"kind": "evidence", "data": EVIDENCE}, {"kind": "entry", "data": entry})
+    assert not book.state().records
+
+
+@pytest.mark.parametrize("depth", [200, 254, 300, 2000])
+def test_inputs_that_are_nested_too_deeply_are_refused(book, depth):
+    """v0.2.0 stored them up to a depth of 254, and raised ValueError beyond."""
+    value = []
+    for _ in range(depth):
+        value = [value]
+    with pytest.raises(ValidationError, match=r"^invalid operation: .*(nested too deeply|depth exceeded)"):
+        _propose(book, OPEN, inputs={"x": value})
+    assert not book.state().records

@@ -148,12 +148,15 @@ impl Store {
         let mut expected = self.segments()?;
         expected.push(self.anchor_path());
         let mut stray = Vec::new();
-        let mut folders = vec![self.records_dir()];
+        let records = self.records_dir();
+        let mut folders = vec![records.clone()];
         while let Some(folder) = folders.pop() {
             for path in entries(&folder)? {
                 if is_dir(&path)? {
-                    // A link to a folder is not followed: it could lead back here.
-                    if !path.is_symlink() {
+                    // A link to a folder is not followed, as it could lead back here, unless the
+                    // log is read through it.
+                    let year = folder == records && is_number(&name(&path), 4);
+                    if year || !path.is_symlink() {
                         folders.push(path);
                     }
                 } else if is_file(&path)? && !expected.contains(&path) {

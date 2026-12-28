@@ -1,6 +1,6 @@
 //! Bindings for the state of a book, and for proposals.
 
-use pyo3::exceptions::{PyKeyError, PyValueError};
+use pyo3::exceptions::{PyKeyError, PyRecursionError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use wealthbraid_core::ordered::OrderedMap;
@@ -125,8 +125,10 @@ impl Proposal {
         let checked = proposal.get().check_actor();
         checked.map_err(|error| refuse(py, error))?;
         let payload = record_data(payload).map_err(|error| {
-            // Such as an integer with more digits than Python writes.
-            if error.is_instance_of::<PyValueError>(py) {
+            // Such as an integer with more digits than Python writes, or a very deep list.
+            if error.is_instance_of::<PyValueError>(py)
+                || error.is_instance_of::<PyRecursionError>(py)
+            {
                 let message = format!("invalid operation: {}", error.value(py));
                 raise(py, "ValidationError", &message)
             } else {

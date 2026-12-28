@@ -59,9 +59,9 @@ evidence/sha256/ab/abcdef…        original documents, read-only, named by SHA-
 `records/` holds an unexpected file, or when a file anywhere under `evidence/`
 has bytes that neither an evidence record nor a pending proposal names. Links to
 folders are followed. Record such a document with `wealthbraid evidence add`,
-then move the loose file out of `evidence/`. A file or link in either folder
-that may not be looked at stops `verify` with an error. Files elsewhere in the
-book's directory are ignored.
+then move the loose file out of `evidence/`. A book never passes when `verify`
+may not look at a file or link in either folder. Files elsewhere in the book's
+directory are ignored.
 
 A record:
 
