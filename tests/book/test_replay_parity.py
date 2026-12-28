@@ -5,6 +5,8 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
+import re
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,19 @@ def _describe(book: Book) -> dict:
     return plain({"state": state, "report": report(book)})
 
 
+def _recorded(found: dict) -> dict:
+    """Return what v0.2.0 found, with paths in messages as this system writes them; it was recorded on Linux."""
+
+    def native(value: list) -> list:
+        separator = json.dumps(os.sep)[1:-1]
+        text = re.sub(r"\b(records|evidence)/[\w./]+", lambda path: path[0].replace("/", separator), json.dumps(value))
+        return json.loads(text)
+
+    # The state is a list, an error and its message, when the log could not be read.
+    state = found["state"]
+    return {"state": native(state) if isinstance(state, list) else state, "report": native(found["report"])}
+
+
 @pytest.mark.parametrize("case", CASES)
 def test_the_same_operations_have_the_same_outcome(tmp_path, case):
     clock = Clock()
@@ -42,7 +57,7 @@ def test_the_same_operations_have_the_same_outcome(tmp_path, case):
         if path.is_file()
     }
     assert files == case["files"]
-    assert _describe(book) == {"state": case["state"], "report": case["report"]}
+    assert _describe(book) == _recorded(case)
 
 
 @pytest.mark.parametrize("log", [log for case in CASES for log in case["tampered"]])
@@ -52,4 +67,4 @@ def test_a_tampered_log_means_the_same(tmp_path, log):
         path = book.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(text.encode())
-    assert _describe(book) == {"state": log["state"], "report": log["report"]}
+    assert _describe(book) == _recorded(log)
