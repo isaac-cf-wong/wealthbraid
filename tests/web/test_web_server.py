@@ -217,7 +217,7 @@ def test_forwarding_headers_are_checked_as_far_as_documented(server, name, value
     lines = [f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{server.port}", *(f"{name}: {value}" for value in values)]
     with socket.create_connection(("127.0.0.1", server.port), timeout=20) as connection:
         connection.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
-        assert connection.recv(100).startswith(f"HTTP/1.1 {status} ".encode())
+        assert connection.makefile("rb").readline().startswith(f"HTTP/1.1 {status} ".encode())
 
 
 def test_good_requests_reach_the_handler(server):
@@ -265,7 +265,7 @@ def test_a_request_that_is_not_valid_http_leaves_none_of_its_content_in_the_log(
     host = f"Host: 127.0.0.1:{server.port}\r\n"
     with socket.create_connection(("127.0.0.1", server.port), timeout=20) as connection:
         connection.sendall(f"GET /secret?secret HTTP/1.1\r\n{host}{host}X-A: secret\r\n\r\n".encode())
-        assert connection.recv(100).startswith(b"HTTP/1.1 400 ")
+        assert connection.makefile("rb").readline().startswith(b"HTTP/1.1 400 ")
     assert "secret" not in server.errors.read_text()[before:]
 
 

@@ -1,9 +1,10 @@
-"""Payloads made of Python objects rather than JSON. Every test here also passes with v0.2.0."""
+"""Payloads made of Python objects rather than JSON. Every test here also passes with v0.2.0, except where it says so."""
 
 from __future__ import annotations
 
 import datetime as dt
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from parity_state import Clock, start
@@ -82,3 +83,134 @@ def test_inputs_have_text_for_keys(book):
 def test_a_change_that_is_malformed_is_named(book):
     with pytest.raises(ValidationError, match=r"^change 1: kind: Input should be 'account.open'"):
         _propose(book, OPEN, {"kind": "nonsense", "data": {"date": DAY}})
+
+
+@pytest.mark.parametrize("text", [DAY, (DAY,), Decimal("1.5"), Path("a"), {1}])
+@pytest.mark.parametrize("container", [list, tuple])
+def test_a_text_field_takes_no_other_object_beside_a_reference(book, container, text):
+    """v0.2.0 raised TypeError when the reference was in a list."""
+    note = {"kind": "note", "data": {"subjects": container(["$0"]), "text": text}}
+    with pytest.raises(ValidationError) as caught:
+        _propose(book, OPEN, note)
+    assert str(caught.value) == "invalid note data: text: Input should be a valid string"
+    assert not book.state().records
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+def test_a_date_beside_a_reference_is_taken(book, container):
+    """v0.2.0 raised TypeError when the reference was in a list."""
+    evidence = {"kind": "evidence", "data": EVIDENCE}
+    entry = {"date": DAY, "postings": [_posting("1"), _posting("-1")], "evidence": container(["$1"])}
+    operation = _propose(book, OPEN, evidence, {"kind": "entry", "data": entry})
+    assert operation.status == "applied"
+    assert operation.data.changes[2].data["date"] == "2026-01-02"
+
+
+# The texts were written by v0.2.0, which checked a change at once unless a list held a reference.
+@pytest.mark.parametrize(
+    ("subjects", "extra", "stored"),
+    [
+        (("$0",), {}, {"subjects": ["$0"], "text": "t"}),
+        (["$0"], {}, {"confidence": None, "subjects": ["$0"], "text": "t"}),
+        (("$0",), {"bogus": 1}, "invalid note data: bogus: Extra inputs are not permitted"),
+        (("$0",), {"text": 3}, "invalid note data: text: Input should be a valid string"),
+    ],
+)
+def test_a_reference_in_a_tuple_does_not_put_off_the_check(book, subjects, extra, stored):
+    note = {"kind": "note", "data": {"subjects": subjects, "text": "t", "confidence": None, **extra}}
+    if isinstance(stored, str):
+        with pytest.raises(ValidationError) as caught:
+            _propose(book, OPEN, note)
+        assert str(caught.value) == stored
+    else:
+        assert _propose(book, OPEN, note).data.changes[1].data == stored
+
+
+def test_an_integer_that_python_does_not_write_is_refused(book):
+    """v0.2.0 raised ValueError."""
+    for number in (10**4300, -(10**4300)):
+        with pytest.raises(ValidationError, match=r"^invalid operation: Exceeds the limit \(4300 digits\)"):
+            _propose(book, OPEN, inputs={"x": number})
+    assert _propose(book, OPEN, inputs={"x": 10**4299}).status == "applied"
+
+
+@pytest.mark.parametrize("number", ["nan", "inf", "-inf"])
+@pytest.mark.parametrize("container", [list, tuple])
+def test_a_number_that_json_cannot_hold_is_refused_beside_a_reference(book, container, number):
+    note = {"subjects": container(["$0"]), "text": "t", "confidence": float(number)}
+    with pytest.raises(ValidationError, match=r"invalid note data: confidence: Input should be (less|greater) than"):
+        _propose(book, OPEN, {"kind": "note", "data": note})
+    entry = {"date": "2026-01-02", "postings": [_posting("1"), _posting("-1")], "payee": float(number)}
+    entry["evidence"] = container(["$1"])
+    with pytest.raises(ValidationError, match="invalid entry data: payee: Input should be a valid string"):
+        _propose(book, OPEN, {"kind": "evidence", "data": EVIDENCE}, {"kind": "entry", "data": entry})
+    assert not book.state().records
+
+
+@pytest.mark.parametrize("depth", [200, 254, 300, 2000])
+def test_inputs_that_are_nested_too_deeply_are_refused(book, depth):
+    """v0.2.0 stored them up to a depth of 254, and raised ValueError beyond."""
+    value = []
+    for _ in range(depth):
+        value = [value]
+    with pytest.raises(ValidationError, match=r"^invalid operation: .*(nested too deeply|depth exceeded)"):
+        _propose(book, OPEN, inputs={"x": value})
+    assert not book.state().records
+
+
+# Each has a date or a decimal, and refers to an account (0), a document (1), or a line (2).
+LINE = {
+    "account": "Assets:Bank",
+    "date": "2026-01-02",
+    "amount": "1.50",
+    "commodity": "EUR",
+    "fingerprint": "f",
+    "row": 1,
+}
+BALANCE = {"statement_balance": "1.50", "ledger_balance": "0.00", "difference": "1.50"}
+POSTINGS = [_posting("1.50"), {**_posting("-1.50"), "account": "Equity:Opening"}]
+REFERRING = [
+    ("line", {**LINE, "evidence": "$1"}),
+    ("entry", {"date": "2026-01-02", "postings": POSTINGS, "lines": ["$2"]}),
+    ("entry", {"date": "2026-01-02", "postings": POSTINGS, "evidence": ("$1",)}),
+    ("correction", {"target": "$0", "replacement": {"account": "Assets:Bank", "date": "2026-01-02"}, "reason": "r"}),
+    ("correction", {"target": "$2", "replacement": {**LINE, "evidence": "$1", "row": 2}, "reason": "r"}),
+    (
+        "reconciliation",
+        {"account": "Assets:Bank", "date": "2026-01-02", "commodity": "EUR", **BALANCE, "unmatched_lines": ["$2"]},
+    ),
+]
+
+
+def _typed(value):
+    """Return data with its dates and amounts as Python objects."""
+    if isinstance(value, dict):
+        return {key: _typed(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_typed(item) for item in value]
+    return {"2026-01-02": DAY, "1.50": Decimal("1.50"), "-1.50": Decimal("-1.50")}.get(value, value)
+
+
+@pytest.mark.parametrize(("kind", "data"), REFERRING)
+def test_a_change_that_refers_takes_dates_and_decimals_like_text(tmp_path, kind, data):
+    """v0.2.0 raised TypeError for the objects, unless the reference was in a tuple."""
+    line = {"kind": "line", "data": {**LINE, "evidence": "$1", "fingerprint": "g"}}
+    other = {"kind": "account.open", "data": {"account": "Equity:Opening", "date": "2026-01-02"}}
+    before = [OPEN, {"kind": "evidence", "data": EVIDENCE}, line, other]
+    lines = []
+    for number, value in enumerate((data, _typed(data))):
+        book = start(tmp_path / str(number), Clock())
+        assert _propose(book, *before, {"kind": kind, "data": value}).status == "applied"
+        lines.append([record.to_line() for record in book.store.read_records()])
+    assert lines[0] == lines[1]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("description", Decimal("1.50")), ("evidence", ["$1"]), ("evidence", ("$1",))]
+)
+def test_a_line_that_refers_still_takes_no_other_object_as_text(book, field, value):
+    line = {**LINE, "evidence": "$1", "date": DAY, field: value}
+    changes = [OPEN, {"kind": "evidence", "data": EVIDENCE}, {"kind": "line", "data": line}]
+    with pytest.raises(ValidationError) as caught:
+        _propose(book, *changes)
+    assert str(caught.value) == f"invalid line data: {field}: Input should be a valid string"

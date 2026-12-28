@@ -188,6 +188,22 @@ def test_a_segment_that_is_not_utf8_is_an_integrity_error(tmp_path):
         store.read_records()
 
 
+@pytest.mark.parametrize("space", ["\u00a0", "\u2003", "\x85", "\x1c"])
+def test_a_line_of_other_white_space_is_damage(tmp_path, space):
+    """v0.2.0 skipped such a line, which the store never writes."""
+    store = RecordStore(tmp_path)
+    _append(store, {"n": 1})
+    (segment,) = store.segments()
+    with segment.open("a", encoding="utf-8", newline="") as file:
+        file.write(" \t\n")
+    assert len(store.read_records()) == store.head().seq == 1
+    with segment.open("a", encoding="utf-8", newline="") as file:
+        file.write(space + "\n")
+    for read in (store.read_records, store.head, store.begin):
+        with pytest.raises(IntegrityError, match="not valid JSON"):
+            read()
+
+
 def test_nothing_is_appended_after_a_torn_line(tmp_path):
     """The rest of the line would hide the new record."""
     store = RecordStore(tmp_path)

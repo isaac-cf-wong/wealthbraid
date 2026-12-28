@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -11,7 +10,7 @@ use crate::chain::{self, Check};
 use crate::message::Message;
 use crate::record::{Kind, Record};
 use crate::state::{State, Status};
-use crate::store::{Error, Store, at};
+use crate::store::{Error, Store, at, is_dir, is_file};
 
 /// Something that is wrong with a book.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,29 +196,12 @@ fn digest_of(path: &Path) -> Result<String, Error> {
     }))
 }
 
-/// Reports whether a path leads to a file; a link that leads nowhere does not.
-fn is_file(path: &Path) -> Result<bool, Error> {
-    match fs::metadata(path) {
-        Ok(metadata) => Ok(metadata.is_file()),
-        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            Ok(false)
-        }
-        // What may not be looked at must not pass as checked.
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => Err(at(path)(error)),
-        // A link that leads back to itself has no portable name here.
-        Err(_) if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) => {
-            Ok(false)
-        }
-        Err(error) => Err(at(path)(error)),
-    }
-}
-
 /// Lists the files under a folder, also those behind links, and enters each real folder once.
 fn files_under(root: &Path) -> Result<Vec<PathBuf>, Error> {
     let mut found = Vec::new();
     let mut seen = HashSet::new();
     let mut folders = Vec::new();
-    if root.is_dir() {
+    if is_dir(root)? {
         folders.push(root.to_owned());
     }
     while let Some(folder) = folders.pop() {
@@ -235,10 +217,12 @@ fn files_under(root: &Path) -> Result<Vec<PathBuf>, Error> {
             })
             .map_err(at(&folder))?;
         paths.sort();
-        let (inner, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| path.is_dir());
-        for file in files {
-            if is_file(&file)? {
-                found.push(file);
+        let mut inner = Vec::new();
+        for path in paths {
+            if is_dir(&path)? {
+                inner.push(path);
+            } else if is_file(&path)? {
+                found.push(path);
             }
         }
         // The last one is taken next.

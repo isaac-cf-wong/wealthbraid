@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+import shutil
 
 import pytest
 from parity_state import Clock, start
@@ -32,16 +34,86 @@ def test_a_proposal_cannot_choose_the_record_it_builds_on(book):
     assert verify_book(book).ok
 
 
-@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder that may not be read")
-def test_a_link_that_cannot_be_followed_does_not_pass_as_checked(book, tmp_path):
+needs_permissions = pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder that may not be read"
+)
+
+
+def _link(book, place, target):
+    """Put a link at a place in the book, instead of what is there."""
+    link = book.root / place
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.is_dir():
+        shutil.rmtree(link)
+    link.unlink(missing_ok=True)
+    link.symlink_to(target)
+
+
+LINKS = [
+    ("evidence/link", "file"),
+    ("evidence/link", "folder"),
+    ("evidence", "folder"),
+    ("records/HEAD", "file"),
+    ("records/2026/link.jsonl", "file"),
+    ("records/2025", "folder"),
+    ("records/link", "file"),
+    ("records/link", "folder"),
+]
+
+
+@needs_permissions
+@pytest.mark.parametrize("empty", [False, True], ids=["records", "no records"])
+@pytest.mark.parametrize(("place", "target"), LINKS)
+def test_a_link_that_cannot_be_followed_does_not_pass_as_checked(book, tmp_path, place, target, empty):
+    if empty:
+        shutil.rmtree(book.root / "records")
     hidden = tmp_path / "hidden"
-    hidden.mkdir()
+    (hidden / "folder").mkdir(parents=True)
     (hidden / "file").write_text("x")
-    book.store.evidence_dir.mkdir(exist_ok=True)
-    (book.store.evidence_dir / "link").symlink_to(hidden / "file")
+    _link(book, place, hidden / target)
     hidden.chmod(0)
     try:
-        with pytest.raises(PermissionError):
+        with pytest.raises(PermissionError, match=re.escape(str(book.root / place))):
             verify_book(book)
     finally:
         hidden.chmod(0o700)
+
+
+@needs_permissions
+def test_a_linked_folder_of_a_year_is_searched_like_any_other(book, tmp_path):
+    """The log is read through such a link, so what else is there must not pass either."""
+    year = tmp_path / "elsewhere"
+    (book.root / "records" / "2026").rename(year)
+    _link(book, "records/2026", year)
+    assert verify_book(book).ok
+    (year / "extra").write_text("x")
+    assert [problem.message for problem in verify_book(book).problems] == [
+        "unexpected file in the record log: records/2026/extra"
+    ]
+    (year / "extra").unlink()
+    hidden = tmp_path / "hidden"
+    hidden.mkdir()
+    (year / "link.jsonl").symlink_to(hidden / "file")
+    hidden.chmod(0)
+    try:
+        with pytest.raises(PermissionError, match=r"link\.jsonl"):
+            verify_book(book)
+    finally:
+        hidden.chmod(0o700)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a system on which anyone may make links")
+def test_a_folder_of_a_year_that_leads_back_to_the_log_is_searched_once(book):
+    _link(book, "records/2025", book.root / "records")
+    messages = {problem.message for problem in verify_book(book).problems}
+    assert "unexpected file in the record log: records/2025/HEAD" in messages
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a system on which anyone may make links")
+@pytest.mark.parametrize(
+    "place", ["evidence/link", "evidence", "records/2026/link.jsonl", "records/2025", "records/link"]
+)
+def test_a_link_that_leads_nowhere_is_ignored(book, tmp_path, place):
+    for target in (tmp_path / "nothing", book.root / place):
+        _link(book, place, target)
+        assert verify_book(book).ok
