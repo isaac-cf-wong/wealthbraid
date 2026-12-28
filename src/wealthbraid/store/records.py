@@ -12,9 +12,8 @@ identifier, which :func:`wealthbraid.book.verify.verify_book` detects.
 from __future__ import annotations
 
 import enum
-import json
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 from wealthbraid import _core
@@ -49,23 +48,7 @@ class RecordKind(enum.Enum):
             A three-letter prefix such as ``"ent"``.
 
         """
-        return _PREFIXES[self]
-
-
-_PREFIXES: dict[RecordKind, str] = {
-    RecordKind.ACCOUNT_OPEN: "acc",
-    RecordKind.ACCOUNT_CLOSE: "acx",
-    RecordKind.EVIDENCE: "evd",
-    RecordKind.LINE: "lin",
-    RecordKind.ENTRY: "ent",
-    RecordKind.CORRECTION: "cor",
-    RecordKind.PRICE: "prc",
-    RecordKind.RECONCILIATION: "rec",
-    RecordKind.NOTE: "not",
-    RecordKind.OPERATION: "opr",
-    RecordKind.DECISION: "dec",
-    RecordKind.APPLIED: "app",
-}
+        return _core.kind_prefix(self.value)
 
 
 def canonical_json(value: Any) -> str:
@@ -197,17 +180,17 @@ class Record:
             The new :class:`Record`.
 
         """
-        draft = cls(
-            id="",
-            seq=seq,
-            prev=prev,
-            kind=kind,
-            recorded_at=recorded_at,
-            actor=actor,
-            operation=operation,
-            data=json.loads(canonical_json(data)),
+        return cls.from_core(
+            _core.create_record(
+                seq=seq,
+                prev=prev,
+                kind=kind.value,
+                recorded_at=recorded_at,
+                actor=actor,
+                operation=operation,
+                data=data,
+            )
         )
-        return replace(draft, id=draft.expected_id())
 
     @classmethod
     def from_json(cls, raw: Mapping[str, Any]) -> Record:
@@ -220,20 +203,24 @@ class Record:
             The parsed :class:`Record` (its identifier is not verified here).
 
         Raises:
-            ValueError: If required fields are missing or the kind is unknown.
+            ValueError: If this is no mapping, a field is missing or has the wrong type, or the kind is unknown.
 
         """
-        try:
-            return cls(
-                id=str(raw["id"]),
-                seq=int(raw["seq"]),
-                prev=raw["prev"],
-                kind=RecordKind(raw["kind"]),
-                recorded_at=str(raw["recorded_at"]),
-                actor=str(raw["actor"]),
-                operation=raw.get("operation"),
-                data=raw.get("data", {}),
-                v=int(raw.get("v", SCHEMA_VERSION)),
-            )
-        except (KeyError, TypeError) as exc:
-            raise ValueError(f"Malformed record: missing or invalid field {exc}") from exc
+        if not isinstance(raw, Mapping):
+            # Callers catch one class for every malformed record.
+            raise ValueError(f"Malformed record: a mapping is needed, not {type(raw).__name__}")  # noqa: TRY004
+        return cls.from_core(_core.parse_record(dict(raw)))
+
+    @classmethod
+    def from_core(cls, fields: _core.RecordFields) -> Record:
+        """Wrap a record that the compiled core returned.
+
+        Args:
+            fields: The fields, in the order of this class.
+
+        Returns:
+            The :class:`Record`.
+
+        """
+        record_id, seq, prev, kind, recorded_at, actor, operation, data, v = fields
+        return cls(record_id, seq, prev, RecordKind(kind), recorded_at, actor, operation, data, v)

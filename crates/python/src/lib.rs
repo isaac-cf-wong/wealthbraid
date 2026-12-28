@@ -1,14 +1,11 @@
 //! Python bindings for the wealthbraid ledger core, imported as `wealthbraid._core`.
 
+mod store;
+
 use pyo3::exceptions::{PyRecursionError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
-use wealthbraid_core::Value;
-
-/// Containers nested deeper than this are refused, and so are containers that hold themselves.
-/// Without a limit they would overflow the stack and end the process. Python's own encoder goes much
-/// deeper; no record comes near either limit, and this one holds even on a 256 KB stack.
-const MAX_DEPTH: usize = 200;
+use wealthbraid_core::{MAX_DEPTH, Value};
 
 fn number(value: &Bound<'_, PyAny>) -> PyResult<String> {
     let py = value.py();
@@ -113,10 +110,51 @@ fn to_value(value: &Bound<'_, PyAny>, depth: usize) -> PyResult<Value> {
     )))
 }
 
+fn from_value<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
+    match value {
+        Value::Null => Ok(py.None().into_bound(py)),
+        Value::Bool(flag) => Ok(PyBool::new(py, *flag).to_owned().into_any()),
+        Value::Number(text) => {
+            if let Ok(small) = text.parse::<i64>() {
+                return Ok(small.into_pyobject(py)?.into_any());
+            }
+            // Python reads the text itself, so that no digit is lost.
+            let whole = text
+                .bytes()
+                .all(|byte| byte == b'-' || byte.is_ascii_digit());
+            if whole {
+                py.get_type::<PyInt>().call1((text,))
+            } else {
+                py.get_type::<PyFloat>().call1((text,))
+            }
+        }
+        Value::String(text) => Ok(PyString::new(py, text).into_any()),
+        Value::Array(items) => {
+            let list = PyList::empty(py);
+            for item in items {
+                list.append(from_value(py, item)?)?;
+            }
+            Ok(list.into_any())
+        }
+        Value::Object(members) => {
+            let dict = PyDict::new(py);
+            for (name, item) in members {
+                dict.set_item(name, from_value(py, item)?)?;
+            }
+            Ok(dict.into_any())
+        }
+    }
+}
+
 /// The compiled core of wealthbraid.
 #[pymodule]
 mod _core {
     use super::{Bound, PyAny, PyResult, pyfunction, to_value};
+
+    #[pymodule_export]
+    use super::store::{
+        PendingAppend, RecordReader, RecordStore, create_record, kind_prefix, parse_record,
+    };
 
     /// Serialise a JSON-compatible value canonically.
     #[pyfunction]

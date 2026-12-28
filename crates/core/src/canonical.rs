@@ -12,6 +12,14 @@ use sha2::{Digest, Sha256};
 /// plausible personal ledger and still short enough to type.
 const ID_HEX_LENGTH: usize = 32;
 
+/// Values nested deeper than this are refused, both when read and when written. Without a limit they
+/// would overflow the stack and end the process. No record comes near it, and it holds even on a
+/// 256 KB stack.
+///
+/// Version 0.2.0 had no limit of its own, so it could write a record nested deeper than this. Such
+/// a record is refused on purpose.
+pub const MAX_DEPTH: usize = 200;
+
 /// A JSON value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
@@ -37,6 +45,18 @@ impl Value {
     pub fn object(mut members: Vec<(String, Self)>) -> Self {
         members.sort_by(|(left, _), (right, _)| left.cmp(right));
         Self::Object(members)
+    }
+
+    /// Whether the value can be read back when it sits `depth` levels deep in a text: whether nothing
+    /// in it is nested deeper than [`MAX_DEPTH`].
+    #[must_use]
+    pub fn fits(&self, depth: usize) -> bool {
+        depth <= MAX_DEPTH
+            && match self {
+                Self::Array(items) => items.iter().all(|item| item.fits(depth + 1)),
+                Self::Object(members) => members.iter().all(|(_, item)| item.fits(depth + 1)),
+                _ => true,
+            }
     }
 
     /// Serialises the value canonically: sorted keys, no whitespace, and text left unescaped except

@@ -22,7 +22,8 @@ wealthbraid.store      record envelopes, canonical JSON, append-only log, eviden
 wealthbraid.engine     pure double-entry engine: Decimal amounts, accounts,
                        balancing, inventories, prices (no I/O, stdlib only)
         │
-wealthbraid._core      compiled Rust core: canonical JSON and record ids
+wealthbraid._core      compiled Rust core: canonical JSON, record ids, the record log,
+                       the write lock, evidence blobs
 ```
 
 The Rust sources are in `crates/`. `crates/core` holds the logic and knows
