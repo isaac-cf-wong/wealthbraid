@@ -62,6 +62,14 @@ def test_a_copy_does_not_follow_the_original(records):
     assert (len(state.records), len(twin.records)) == (len(records), len(records) - 1)
 
 
+def test_states_with_the_same_records_are_equal(records):
+    assert BookState() == BookState()
+    state = BookState.from_records(records)
+    assert state == BookState.from_records(records)
+    assert state != BookState.from_records(records[:-1])
+    assert state != records
+
+
 def test_records_compare_with_lists(records):
     state = BookState.from_records(records)
     assert state.records == records

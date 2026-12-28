@@ -5,7 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use wealthbraid_core::ordered::OrderedMap;
 use wealthbraid_core::state::Operation;
-use wealthbraid_core::{Record, State, Value, schema, workflow};
+use wealthbraid_core::{Record, State, Value, references, schema, workflow};
 
 use crate::engine::Ledger;
 use crate::errors::{raise, raise_engine, refuse, render};
@@ -78,6 +78,12 @@ pub fn check_data<'py>(
 pub fn check_quantity(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<String> {
     schema::check_quantity(&record_data(value)?)
         .map_err(|message| PyValueError::new_err(render(py, &message)))
+}
+
+/// Tell whether a payload refers to a record that its proposal is still to produce.
+#[pyfunction]
+pub fn has_references(data: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(references::has_references(&record_data(data)?))
 }
 
 /// A proposal that is well formed. Whether it applies to a book shows when it is made.

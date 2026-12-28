@@ -159,7 +159,9 @@ mod _core {
         Ledger, Prices, balance, check_account_name, check_commodity, residual, tolerances,
     };
     #[pymodule_export]
-    use super::state::{BookState, Proposal, check_actor, check_data, check_quantity};
+    use super::state::{
+        BookState, Proposal, check_actor, check_data, check_quantity, has_references,
+    };
     #[pymodule_export]
     use super::store::{
         PendingAppend, RecordReader, RecordStore, create_record, kind_prefix, parse_record,

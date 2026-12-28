@@ -214,6 +214,12 @@ class BookState:
         """Pickle and copy a state as its records, from which all of it follows."""
         return BookState.from_records, (list(self.records),)
 
+    def __eq__(self, other: object) -> bool:
+        """Compare the records, from which all of a state follows."""
+        return self.records == other.records if isinstance(other, BookState) else NotImplemented
+
+    __hash__ = None  # type: ignore[assignment]  # a state changes with apply()
+
     def _cached[T](self, name: str, build: Callable[[], T]) -> T:
         if name not in self._cache:
             self._cache[name] = build()

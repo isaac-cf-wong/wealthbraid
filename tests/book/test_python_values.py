@@ -1,0 +1,84 @@
+"""Payloads made of Python objects rather than JSON. Every test here also passes with v0.2.0."""
+
+from __future__ import annotations
+
+import datetime as dt
+from decimal import Decimal
+
+import pytest
+from parity_state import Clock, start
+
+from wealthbraid.book.schema import dump_data, parse_data
+from wealthbraid.errors import ValidationError
+from wealthbraid.store.records import RecordKind
+
+DAY = dt.date(2026, 1, 2)
+OPEN = {"kind": "account.open", "data": {"account": "Assets:Bank", "date": DAY}}
+EVIDENCE = {"sha256": "ab" * 32, "filename": "f", "size": 1}
+OPERATION = {"tool": "t", "summary": "s", "reasoning": "r", "confidence": 1.0}
+
+
+@pytest.fixture
+def book(tmp_path):
+    return start(tmp_path / "book", Clock())
+
+
+def _propose(book, *changes, **fields):
+    return book.propose(**{"actor": "human:a", "approve": True, "changes": changes, **OPERATION, **fields})
+
+
+def _posting(amount):
+    return {"account": "Assets:Bank", "amount": amount, "commodity": "EUR"}
+
+
+@pytest.mark.parametrize(
+    ("kind", "data", "message"),
+    [
+        (RecordKind.ENTRY, {"date": DAY, "postings": [_posting("1")] * 2, "metadata": {1: "x"}}, "metadata.1.[key]"),
+        (RecordKind.EVIDENCE, {**EVIDENCE, "filename": DAY}, "filename"),
+        (RecordKind.NOTE, {"subjects": ["s"], "text": Decimal("1.5")}, "text"),
+    ],
+)
+def test_a_text_field_takes_no_other_object(book, kind, data, message):
+    expected = f"invalid {kind.value} data: {message}: Input should be a valid string"
+    with pytest.raises(ValidationError) as caught:
+        parse_data(kind, data)
+    assert str(caught.value) == expected
+    with pytest.raises(ValidationError) as caught:
+        _propose(book, {"kind": kind.value, "data": data})
+    assert str(caught.value) == expected
+    assert not book.state().records
+
+
+@pytest.mark.parametrize("text", [b"\xff", "\ud800"])
+def test_text_that_is_not_unicode_is_refused(book, text):
+    with pytest.raises(ValidationError, match=r"^invalid note data: text: Input should be a valid string"):
+        _propose(book, OPEN, {"kind": "note", "data": {"subjects": ["s"], "text": text}})
+
+
+def test_dates_and_decimals_are_taken_where_they_belong(book):
+    data = {"date": DAY, "postings": (_posting(Decimal("1.50")), _posting(-1), _posting("-0.50"))}
+    entry = dump_data(parse_data(RecordKind.ENTRY, data))
+    assert entry["date"] == "2026-01-02"
+    assert [posting["amount"] for posting in entry["postings"]] == ["1.50", "-1", "-0.50"]
+    operation = _propose(book, OPEN, {"kind": "entry", "data": data})
+    assert operation.status == "applied"
+    assert operation.data.changes[1].data == entry
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_numbers_that_json_does_not_have_are_stored_as_null(book, value):
+    operation = _propose(book, OPEN, inputs={"x": [value, 1.5]})
+    assert operation.data.inputs == {"x": [None, 1.5]}
+    assert '"inputs":{"x":[null,1.5]}' in operation.record.to_line()
+
+
+def test_inputs_have_text_for_keys(book):
+    with pytest.raises(ValidationError) as caught:
+        _propose(book, OPEN, inputs={1: "a"})
+    assert str(caught.value) == "invalid operation: inputs.1.[key]: Input should be a valid string"
+
+
+def test_a_change_that_is_malformed_is_named(book):
+    with pytest.raises(ValidationError, match=r"^change 1: kind: Input should be 'account.open'"):
+        _propose(book, OPEN, {"kind": "nonsense", "data": {"date": DAY}})

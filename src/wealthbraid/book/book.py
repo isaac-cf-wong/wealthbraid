@@ -25,13 +25,11 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from pydantic_core import to_jsonable_python
-
 from wealthbraid import _core
 from wealthbraid.book.config import BookConfig, find_book, load_config
-from wealthbraid.book.schema import EvidenceData, dump_data
+from wealthbraid.book.schema import EvidenceData, dump_data, operation_json
 from wealthbraid.book.state import BookState, OperationState
-from wealthbraid.errors import ConflictError, ValidationError
+from wealthbraid.errors import ConflictError
 from wealthbraid.store.store import RecordStore, utc_now
 
 
@@ -145,11 +143,7 @@ class Book:
             "confidence": confidence,
             "changes": list(changes),
         }
-        try:
-            payload = to_jsonable_python(payload)
-        except ValueError as exc:
-            raise ValidationError(f"invalid operation: {exc}") from exc
-        proposal = _core.Proposal(actor, payload, approve, note)
+        proposal = _core.Proposal(actor, operation_json(payload), approve, note)
         with self.store.lock():
             operation_id = self.store.propose(proposal, auto_apply=self.config.auto_apply)
         return self.state().operations[operation_id]
