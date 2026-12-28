@@ -260,9 +260,19 @@ wealthbraid runs for one person on a machine they trust.
   request, and the interim `100 Continue`. None of them holds anything from the
   book. Requests that a proxy on the same machine forwards for another one are
   refused when `X-Forwarded-For` or `X-Real-IP` says so, but don't rely on it:
-  django-bolt drops a header with bytes outside ASCII. Evidence is only served
-  as a download. For remote access, use an authenticated tunnel such as
-  `ssh -L`.
+  django-bolt drops a header with bytes outside ASCII. Every address in a header
+  is checked, but when the same header is sent more than once, only the last one
+  is sure to be checked. Evidence is only served as a download. For remote
+  access, use an authenticated tunnel such as `ssh -L`.
+- The UI reads URL-encoded forms of up to 1 MiB, which is what its pages send. A
+  larger form is refused with 413 and records nothing. "Approve all" sends the
+  id of every listed proposal and reaches that size at about 22,000 of them;
+  approve some on their own pages first.
+- `wealthbraid serve` logs a request only when it fails with an unexpected
+  error: its method and path, never its query or form. A request that is not
+  valid HTTP leaves a line `[django-bolt] ERROR actix_http::h1::dispatcher: …`.
+  django-bolt has no setting to silence it. It names the kind of fault, not the
+  request's content.
 - The web server is django-bolt, configured in code: no Django project, no
   database, no sessions. It is pinned to a minor version because it is alpha.
 - wealthbraid makes no network calls. htmx is vendored. `static/VENDOR.json`
