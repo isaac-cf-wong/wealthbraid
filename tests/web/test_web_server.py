@@ -67,6 +67,14 @@ class Server:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
         self.process = self.start()
+        try:
+            self.wait_until_ready()
+        except BaseException:
+            self.stop()
+            raise
+
+    def wait_until_ready(self) -> None:
+        """Wait for the first answer, and read the form token from it."""
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline and self.process.poll() is None:
             with socket.socket() as probe:
@@ -74,11 +82,15 @@ class Server:
                     break
             time.sleep(0.05)
         else:
-            self.process.kill()
             raise AssertionError(self.errors.read_text())
         self.origin = f"http://127.0.0.1:{self.port}"
         page = self.send("GET", "/review")[2].decode()
         self.token = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+
+    def stop(self) -> None:
+        """End the server, if it still runs."""
+        self.process.kill()
+        self.process.wait(20)
 
     def start(self) -> subprocess.Popen:
         """Start the command on this server's port."""
@@ -105,8 +117,7 @@ class Server:
 def server(tmp_path_factory):
     server = Server(tmp_path_factory.mktemp("server"))
     yield server
-    server.process.kill()
-    server.process.wait(20)
+    server.stop()
 
 
 CASES = [
@@ -169,6 +180,7 @@ REFUSED = {
     "wrong token": (403, "POST", "csrf=wrong", {}),
     "no form": (403, "POST", None, {}),
     "token in another kind of body": (403, "POST", "csrf={token}", {"content-type": "text/plain"}),
+    "token in a body of no named kind": (403, "POST", "csrf={token}", {"content-type": None}),
     "no origin": (403, "POST", "csrf={token}", {"origin": None}),
     "foreign origin": (403, "POST", "csrf={token}", {"origin": "http://evil.example"}),
     "broken origin": (403, "POST", "csrf={token}", {"origin": "http://["}),
@@ -226,6 +238,33 @@ def test_only_a_server_error_is_logged_and_its_reply_says_nothing_about_it(serve
     assert "secret" not in logged
 
 
+def test_a_request_that_is_not_valid_http_leaves_none_of_its_content_in_the_log(server):
+    before = len(server.errors.read_text())
+    host = f"Host: 127.0.0.1:{server.port}\r\n"
+    with socket.create_connection(("127.0.0.1", server.port), timeout=20) as connection:
+        connection.sendall(f"GET /secret?secret HTTP/1.1\r\n{host}{host}X-A: secret\r\n\r\n".encode())
+        assert connection.recv(100).startswith(b"HTTP/1.1 400 ")
+    assert "secret" not in server.errors.read_text()[before:]
+
+
+def test_an_approve_all_form_over_the_size_limit_records_nothing(server):
+    operations = Book(server.root).state().operations
+    [proposal] = [name for name, operation in operations.items() if operation.status == "pending"]
+    # A form of the size that the page sends for so many proposals; only the first one exists.
+    form = f"csrf={server.token}&note=&operation={proposal}"
+    other = f"&operation={'opr_' + '0' * 32}"
+    assert server.send("POST", "/review/approve-all", form + other * 22_000)[0] == 409
+    assert server.send("POST", "/review/approve-all", form + other * 23_000)[0] == 413
+    assert Book(server.root).state().operations[proposal].status == "pending"
+
+
+def test_a_multipart_form_is_refused_with_the_type_that_is_read(server):
+    body = f'--b\r\nContent-Disposition: form-data; name="csrf"\r\n\r\n{server.token}\r\n--b--\r\n'
+    headers = {"content-type": "multipart/form-data; boundary=b"}
+    status, _, reply = server.send("POST", "/review/reject-obsolete", body, **headers)
+    assert (status, FORM["content-type"] in json.loads(reply)["detail"]) == (403, True)
+
+
 def test_a_websocket_request_reaches_no_handler(server):
     server.ran.unlink(missing_ok=True)
     key = {"sec-websocket-version": "13", "sec-websocket-key": base64.b64encode(bytes(16)).decode()}
@@ -258,6 +297,9 @@ def test_a_taken_port_is_reported_without_a_traceback(server):
 @pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
 def test_the_server_stops_cleanly(tmp_path, name):
     server = Server(tmp_path)
-    server.process.send_signal(getattr(signal, name))
-    assert server.process.wait(40) == 0
-    assert "Traceback" not in server.errors.read_text()
+    try:
+        server.process.send_signal(getattr(signal, name))
+        assert server.process.wait(40) == 0
+        assert "Traceback" not in server.errors.read_text()
+    finally:
+        server.stop()

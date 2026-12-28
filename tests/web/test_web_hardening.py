@@ -9,7 +9,9 @@ from pathlib import Path
 
 import pytest
 from conftest import AGENT, HUMAN, client_for, entry
+from django_bolt.testing import TestClient
 
+from wealthbraid.web import app as web
 from wealthbraid.web.app import create_app
 
 BASE = "http://127.0.0.1:8765"
@@ -158,6 +160,12 @@ def test_host_header_must_be_exact(funded_book, host):
     app = create_app(funded_book, port=8765)
     response = client_for(app, base_url=BASE, client=LOCAL).get("/", headers={"host": host})
     assert response.status_code == 400
+
+
+def test_the_address_that_connects_is_checked_without_any_forwarding_header(funded_book, monkeypatch):
+    # The test client always connects from 127.0.0.1, so here that address counts as another machine's.
+    monkeypatch.setattr(web, "client_is_loopback", lambda address: address != "127.0.0.1")
+    assert TestClient(create_app(funded_book, port=8765), base_url=BASE).get("/").status_code == 403
 
 
 def test_requests_from_non_loopback_clients_are_refused(funded_book):

@@ -8,7 +8,8 @@ on the loopback interface for the person who owns the book:
   authentication, so it refuses to serve anything else, also when a proxy on
   this machine says in ``X-Forwarded-For`` or ``X-Real-IP`` that it forwards
   for another one. This does not make a proxy safe: django-bolt drops a header
-  that holds bytes outside ASCII, and then nothing shows that it was there;
+  that holds bytes outside ASCII, and of repeated headers it shows only the
+  last, so nothing tells that the others were there;
 * the ``Host`` header must be exactly ``127.0.0.1:<port>`` or ``localhost:<port>``,
   which blocks DNS rebinding (this is not authentication);
 * every state-changing request must carry the per-process CSRF token and an
@@ -252,6 +253,10 @@ def _configure_django() -> None:
     django.setup()
 
 
+def _content_type(request: Request) -> str:
+    return request.headers.get("content-type", "").partition(";")[0].strip().lower()
+
+
 def _form(request: Request) -> dict[str, list[str]]:
     """Read the fields of a posted form.
 
@@ -262,8 +267,7 @@ def _form(request: Request) -> dict[str, list[str]]:
         The values of each field, in the order sent. Empty when the body is not a URL-encoded form.
 
     """
-    content_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
-    if content_type != _FORM_TYPE:
+    if _content_type(request) != _FORM_TYPE:
         return {}
     return parse_qs(request.body.decode("utf-8", "replace"), keep_blank_values=True)
 
@@ -339,11 +343,14 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
         if request.method in _SAFE_METHODS:
             return None
         token = _field(_form(request), "csrf", "")
-        if not hmac.compare_digest(token.encode("utf-8"), csrf_token.encode("utf-8")):
-            return JSON({"detail": "invalid form token; reload the page"}, status_code=403)
-        if not same_origin(request.headers.get("origin") or request.headers.get("referer"), host):
-            return JSON({"detail": "cross-origin or origin-less request refused"}, status_code=403)
-        return None
+        reason = None
+        if _content_type(request) not in ("", _FORM_TYPE):
+            reason = f"only forms sent as {_FORM_TYPE} are read"
+        elif not hmac.compare_digest(token.encode("utf-8"), csrf_token.encode("utf-8")):
+            reason = "invalid form token; reload the page"
+        elif not same_origin(request.headers.get("origin") or request.headers.get("referer"), host):
+            reason = "cross-origin or origin-less request refused"
+        return None if reason is None else JSON({"detail": reason}, status_code=403)
 
     def failure(request: Request, exc: Exception) -> Any:
         """Return the reply to a request whose handler raised."""
