@@ -124,8 +124,16 @@ impl Proposal {
         };
         let checked = proposal.get().check_actor();
         checked.map_err(|error| refuse(py, error))?;
-        proposal.payload =
-            workflow::check_proposal(&record_data(payload)?).map_err(|error| refuse(py, error))?;
+        let payload = record_data(payload).map_err(|error| {
+            // Such as an integer with more digits than Python writes.
+            if error.is_instance_of::<PyValueError>(py) {
+                let message = format!("invalid operation: {}", error.value(py));
+                raise(py, "ValidationError", &message)
+            } else {
+                error
+            }
+        })?;
+        proposal.payload = workflow::check_proposal(&payload).map_err(|error| refuse(py, error))?;
         Ok(proposal)
     }
 }

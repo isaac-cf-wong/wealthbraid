@@ -13,7 +13,7 @@
 
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead as _, BufReader, Write as _};
+use std::io::{self, BufRead as _, BufReader, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
@@ -126,7 +126,7 @@ impl Store {
     pub fn segments(&self) -> Result<Vec<PathBuf>> {
         let mut segments = Vec::new();
         for year in entries(&self.records_dir())? {
-            if !is_number(&name(&year), 4) || !year.is_dir() {
+            if !is_number(&name(&year), 4) || !is_dir(&year)? {
                 continue;
             }
             segments.extend(entries(&year)?.into_iter().filter(|path| {
@@ -151,12 +151,12 @@ impl Store {
         let mut folders = vec![self.records_dir()];
         while let Some(folder) = folders.pop() {
             for path in entries(&folder)? {
-                if path.is_dir() {
+                if is_dir(&path)? {
                     // A link to a folder is not followed: it could lead back here.
                     if !path.is_symlink() {
                         folders.push(path);
                     }
-                } else if path.is_file() && !expected.contains(&path) {
+                } else if is_file(&path)? && !expected.contains(&path) {
                     stray.push(
                         path.strip_prefix(&self.root)
                             .map_or_else(|_| path.clone(), Path::to_path_buf),
@@ -176,7 +176,7 @@ impl Store {
     /// When the anchor exists but cannot be read.
     pub fn read_anchor(&self) -> Result<Option<Anchor>> {
         let path = self.anchor_path();
-        if !path.is_file() {
+        if !is_file(&path)? {
             return Ok(None);
         }
         let bytes = fs::read(&path).map_err(at(&path))?;
@@ -477,9 +477,37 @@ impl Pending {
     }
 }
 
+/// What a path leads to, or `None` when it leads nowhere.
+///
+/// The tests of [`Path`] also say no to what may not be looked at, which would then pass as checked.
+fn target(path: &Path) -> Result<Option<fs::Metadata>> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(None)
+        }
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => Err(at(path)(error)),
+        // A link that leads back to itself has no portable name here.
+        Err(_) if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) => {
+            Ok(None)
+        }
+        Err(error) => Err(at(path)(error)),
+    }
+}
+
+/// Reports whether a path leads to a file; a link that leads nowhere does not.
+pub(crate) fn is_file(path: &Path) -> Result<bool> {
+    Ok(target(path)?.is_some_and(|metadata| metadata.is_file()))
+}
+
+/// Reports whether a path leads to a folder; a link that leads nowhere does not.
+pub(crate) fn is_dir(path: &Path) -> Result<bool> {
+    Ok(target(path)?.is_some_and(|metadata| metadata.is_dir()))
+}
+
 /// The paths in a folder; none when there is no such folder.
 fn entries(folder: &Path) -> Result<Vec<PathBuf>> {
-    if !folder.is_dir() {
+    if !is_dir(folder)? {
         return Ok(Vec::new());
     }
     fs::read_dir(folder)
@@ -499,6 +527,8 @@ fn is_number(text: &str, digits: usize) -> bool {
     text.len() == digits && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
+/// Reports whether a line holds nothing. Version 0.2.0 also skipped lines of other white space, such
+/// as no-break spaces. The store never writes one, so it is damage, and refused on purpose.
 fn is_blank(line: &[u8]) -> bool {
     line.iter().all(u8::is_ascii_whitespace)
 }

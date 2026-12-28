@@ -10,13 +10,14 @@ floats are rejected so rounding error cannot enter the ledger.
 from __future__ import annotations
 
 import datetime as dt
+import json
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
 from pydantic import ValidationError as PydanticValidationError
-from pydantic_core import from_json, to_json, to_jsonable_python
+from pydantic_core import from_json, to_json
 
 from wealthbraid import _core
 from wealthbraid.engine.account import parse_account_name
@@ -314,15 +315,38 @@ def operation_json(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def _typed_change(index: int, raw: Any) -> ChangeData:
     change = _validate(ChangeData, raw, f"change {index}")
-    try:
-        refers = _core.has_references(to_jsonable_python(change.data, serialize_unknown=True))
-    except ValueError:
-        # Bytes or text that are not Unicode, which no field takes.
-        refers = False
-    if refers:
+    if _refers(change.data):
         # Checked when the proposal is tried, once the ids are known.
         return change
     return change.model_copy(update={"data": dump_data(parse_data(RecordKind(change.kind), change.data))})
+
+
+def _refers(data: Mapping[str, Any]) -> bool:
+    """Report whether a change waits for the id of another one.
+
+    Args:
+        data: The payload of the change.
+
+    Returns:
+        ``True`` if a list or a field of its own holds a reference. As before
+        the compiled core, one in a tuple does not count, nor does any in data
+        that JSON cannot hold: the change is then checked at once, so that the
+        model takes or refuses each Python object.
+
+    """
+    try:
+        json.dumps(data)
+        return _core.has_references(_without_tuples(data))
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+
+def _without_tuples(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _without_tuples(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_without_tuples(item) for item in value]
+    return None if isinstance(value, tuple) else value
 
 
 def dump_data(model: BaseModel) -> dict[str, Any]:

@@ -1,9 +1,10 @@
-"""Payloads made of Python objects rather than JSON. Every test here also passes with v0.2.0."""
+"""Payloads made of Python objects rather than JSON. Every test here also passes with v0.2.0, except where it says so."""
 
 from __future__ import annotations
 
 import datetime as dt
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from parity_state import Clock, start
@@ -82,3 +83,52 @@ def test_inputs_have_text_for_keys(book):
 def test_a_change_that_is_malformed_is_named(book):
     with pytest.raises(ValidationError, match=r"^change 1: kind: Input should be 'account.open'"):
         _propose(book, OPEN, {"kind": "nonsense", "data": {"date": DAY}})
+
+
+@pytest.mark.parametrize("text", [DAY, Decimal("1.5"), Path("a"), {1}])
+@pytest.mark.parametrize("container", [list, tuple])
+def test_a_text_field_takes_no_other_object_beside_a_reference(book, container, text):
+    """v0.2.0 raised TypeError when the reference was in a list."""
+    note = {"kind": "note", "data": {"subjects": container(["$0"]), "text": text}}
+    with pytest.raises(ValidationError) as caught:
+        _propose(book, OPEN, note)
+    assert str(caught.value) == "invalid note data: text: Input should be a valid string"
+    assert not book.state().records
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+def test_a_date_beside_a_reference_is_taken(book, container):
+    """v0.2.0 raised TypeError when the reference was in a list."""
+    evidence = {"kind": "evidence", "data": EVIDENCE}
+    entry = {"date": DAY, "postings": [_posting("1"), _posting("-1")], "evidence": container(["$1"])}
+    operation = _propose(book, OPEN, evidence, {"kind": "entry", "data": entry})
+    assert operation.status == "applied"
+    assert operation.data.changes[2].data["date"] == "2026-01-02"
+
+
+# The texts were written by v0.2.0, which checked a change at once unless a list held a reference.
+@pytest.mark.parametrize(
+    ("subjects", "extra", "stored"),
+    [
+        (("$0",), {}, {"subjects": ["$0"], "text": "t"}),
+        (["$0"], {}, {"confidence": None, "subjects": ["$0"], "text": "t"}),
+        (("$0",), {"bogus": 1}, "invalid note data: bogus: Extra inputs are not permitted"),
+        (("$0",), {"text": 3}, "invalid note data: text: Input should be a valid string"),
+    ],
+)
+def test_a_reference_in_a_tuple_does_not_put_off_the_check(book, subjects, extra, stored):
+    note = {"kind": "note", "data": {"subjects": subjects, "text": "t", "confidence": None, **extra}}
+    if isinstance(stored, str):
+        with pytest.raises(ValidationError) as caught:
+            _propose(book, OPEN, note)
+        assert str(caught.value) == stored
+    else:
+        assert _propose(book, OPEN, note).data.changes[1].data == stored
+
+
+def test_an_integer_that_python_does_not_write_is_refused(book):
+    """v0.2.0 raised ValueError."""
+    for number in (10**4300, -(10**4300)):
+        with pytest.raises(ValidationError, match=r"^invalid operation: Exceeds the limit \(4300 digits\)"):
+            _propose(book, OPEN, inputs={"x": number})
+    assert _propose(book, OPEN, inputs={"x": 10**4299}).status == "applied"

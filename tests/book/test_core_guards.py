@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+import shutil
 
 import pytest
 from parity_state import Clock, start
@@ -32,16 +34,56 @@ def test_a_proposal_cannot_choose_the_record_it_builds_on(book):
     assert verify_book(book).ok
 
 
-@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder that may not be read")
-def test_a_link_that_cannot_be_followed_does_not_pass_as_checked(book, tmp_path):
+needs_permissions = pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder that may not be read"
+)
+
+
+def _link(book, place, target):
+    """Put a link at a place in the book, instead of what is there."""
+    link = book.root / place
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.is_dir():
+        shutil.rmtree(link)
+    link.unlink(missing_ok=True)
+    link.symlink_to(target)
+
+
+LINKS = [
+    ("evidence/link", "file"),
+    ("evidence/link", "folder"),
+    ("evidence", "folder"),
+    ("records/HEAD", "file"),
+    ("records/2026/link.jsonl", "file"),
+    ("records/2025", "folder"),
+    ("records/link", "file"),
+    ("records/link", "folder"),
+]
+
+
+@needs_permissions
+@pytest.mark.parametrize("empty", [False, True], ids=["records", "no records"])
+@pytest.mark.parametrize(("place", "target"), LINKS)
+def test_a_link_that_cannot_be_followed_does_not_pass_as_checked(book, tmp_path, place, target, empty):
+    if empty:
+        shutil.rmtree(book.root / "records")
     hidden = tmp_path / "hidden"
-    hidden.mkdir()
+    (hidden / "folder").mkdir(parents=True)
     (hidden / "file").write_text("x")
-    book.store.evidence_dir.mkdir(exist_ok=True)
-    (book.store.evidence_dir / "link").symlink_to(hidden / "file")
+    _link(book, place, hidden / target)
     hidden.chmod(0)
     try:
-        with pytest.raises(PermissionError):
+        with pytest.raises(PermissionError, match=re.escape(str(book.root / place))):
             verify_book(book)
     finally:
         hidden.chmod(0o700)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a system on which anyone may make links")
+@pytest.mark.parametrize(
+    "place", ["evidence/link", "evidence", "records/2026/link.jsonl", "records/2025", "records/link"]
+)
+def test_a_link_that_leads_nowhere_is_ignored(book, tmp_path, place):
+    for target in (tmp_path / "nothing", book.root / place):
+        _link(book, place, target)
+        assert verify_book(book).ok
