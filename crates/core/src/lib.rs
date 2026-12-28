@@ -4,12 +4,14 @@
 //! package, which is the API that users import.
 
 pub mod canonical;
+pub mod chain;
 pub mod decimal;
 pub mod engine;
 pub mod json;
 mod lock;
 pub mod message;
 pub mod record;
+pub mod references;
 pub mod store;
 
 pub use canonical::{MAX_DEPTH, Value, record_id};

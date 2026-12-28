@@ -107,8 +107,14 @@ impl Record {
     /// Returns the record with the identifier that its content implies.
     #[must_use]
     pub fn with_derived_id(mut self) -> Self {
-        self.id = record_id(self.kind.prefix(), &Value::object(self.body()));
+        self.id = self.expected_id();
         self
+    }
+
+    /// Returns the identifier that the content implies, whatever the record says.
+    #[must_use]
+    pub fn expected_id(&self) -> String {
+        record_id(self.kind.prefix(), &Value::object(self.body()))
     }
 
     /// The members that the identifier covers: all but the identifier itself.

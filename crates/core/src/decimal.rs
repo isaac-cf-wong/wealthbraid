@@ -438,6 +438,16 @@ impl Ord for Decimal {
     }
 }
 
+/// Returns the value of a decimal digit of any script.
+pub(crate) fn digit_value(character: char) -> Option<u32> {
+    if character.is_ascii() {
+        return character.to_digit(10);
+    }
+    let code = u32::from(character);
+    let zero = DIGIT_ZEROS[..DIGIT_ZEROS.partition_point(|&zero| zero <= code)].last()?;
+    Some(code - zero).filter(|&value| value < 10)
+}
+
 /// Reduces a text to ASCII as `Decimal` does before it reads a number.
 fn to_ascii(text: &str) -> Option<String> {
     text.trim_matches(is_python_space)
@@ -447,9 +457,7 @@ fn to_ascii(text: &str) -> Option<String> {
             if character.is_ascii() {
                 return Some(character);
             }
-            let code = u32::from(character);
-            let zero = DIGIT_ZEROS[..DIGIT_ZEROS.partition_point(|&zero| zero <= code)].last()?;
-            char::from_digit(code - zero, 10)
+            char::from_digit(digit_value(character)?, 10)
         })
         .collect()
 }
