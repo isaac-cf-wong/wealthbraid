@@ -90,16 +90,11 @@ def funded_book(book: Book) -> Book:
 
 
 def client_for(app, *, client: tuple[str, int] = ("127.0.0.1", 50000), **kwargs):
-    """Return a TestClient whose requests come from ``client``.
+    """Return a test client whose requests come from ``client``.
 
-    Older Starlette versions have no ``client`` argument on ``TestClient``, so
-    the address is set by a thin ASGI wrapper instead.
+    django-bolt's test client always connects from 127.0.0.1, so the address is
+    given as a proxy on this machine would give it.
     """
-    from starlette.testclient import TestClient
+    from django_bolt.testing import TestClient
 
-    async def with_client(scope, receive, send):
-        if scope["type"] in ("http", "websocket"):
-            scope = {**scope, "client": client}
-        await app(scope, receive, send)
-
-    return TestClient(with_client, **kwargs)
+    return TestClient(app, headers={"x-forwarded-for": client[0]}, **kwargs)

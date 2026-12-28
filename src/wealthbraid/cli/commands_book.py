@@ -204,9 +204,7 @@ def serve_command(
     port: Annotated[int, typer.Option(min=1, max=65535, help="Port.")] = 8765,
 ) -> None:
     """Start the local web UI for reviewing and approving (loopback only)."""
-    import uvicorn  # noqa: PLC0415
-
-    from wealthbraid.web.app import create_app  # noqa: PLC0415
+    from wealthbraid.web.app import serve  # noqa: PLC0415
 
     if host not in LOOPBACK_BIND_HOSTS:
         raise PolicyError(
@@ -216,7 +214,7 @@ def serve_command(
         )
     book = open_book()
     typer.echo(f"wealthbraid web UI for {book.config.name}: http://127.0.0.1:{port}/  (Ctrl+C to stop)", err=True)
-    uvicorn.run(create_app(Book(book.root), port=port), host="127.0.0.1", port=port, log_level="warning")
+    serve(Book(book.root), port=port)
 
 
 def register(app: typer.Typer) -> None:
