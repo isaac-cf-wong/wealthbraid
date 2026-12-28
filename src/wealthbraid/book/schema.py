@@ -1,20 +1,23 @@
 """Typed payload schemas for every record kind and for operation proposals.
 
-The schemas validate the ``data`` of each record at the boundary: when an agent
-or a human proposes changes, and again when a book is loaded. Money is always a
-decimal *string* (``"-12.50"``); floats are rejected so rounding error cannot
-enter the ledger. :func:`json_schema` exposes the proposal format to agents.
+The compiled core validates the ``data`` of each record: when an agent or a human
+proposes changes, and again when a book is loaded. The models here give that data
+to Python code with types, and describe it: :func:`json_schema` exposes the
+proposal format to agents. Money is always a decimal *string* (``"-12.50"``);
+floats are rejected so rounding error cannot enter the ledger.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
 from pydantic import ValidationError as PydanticValidationError
+from pydantic_core import to_jsonable_python
 
+from wealthbraid import _core
 from wealthbraid.engine.account import parse_account_name
 from wealthbraid.engine.errors import EngineError
 from wealthbraid.engine.money import Commodity
@@ -23,15 +26,10 @@ from wealthbraid.store.records import RecordKind
 
 
 def _decimal_string(value: Any) -> str:
-    if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
-        raise ValueError('amounts must be decimal strings, e.g. "-12.50" (floats are not accepted)')  # noqa: TRY004
-    try:
-        quantity = Decimal(str(value).strip())
-    except InvalidOperation as exc:
-        raise ValueError(f"not a decimal number: {value!r}") from exc
-    if not quantity.is_finite():
-        raise ValueError(f"amount must be finite: {value!r}")
-    return str(quantity)
+    if isinstance(value, Decimal):
+        value = str(value)
+    # Anything that JSON does not know is refused like any other value of the wrong type.
+    return _core.check_quantity(value if isinstance(value, (str, int, float)) else None)
 
 
 def _account_name(value: str) -> str:
@@ -255,9 +253,10 @@ def parse_data(kind: RecordKind, data: Any) -> Any:
 
     """
     try:
-        return DATA_MODELS[kind].model_validate(data)
-    except PydanticValidationError as exc:
-        raise ValidationError(f"invalid {kind.value} data: {format_validation_error(exc)}") from exc
+        plain = to_jsonable_python(data)
+    except ValueError as exc:
+        raise ValidationError(f"invalid {kind.value} data: {exc}") from exc
+    return DATA_MODELS[kind].model_validate(_core.check_data(kind.value, plain))
 
 
 def dump_data(model: BaseModel) -> dict[str, Any]:

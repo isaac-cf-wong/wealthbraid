@@ -1,7 +1,9 @@
 """Accounts: the five account types and the :class:`Account` value type.
 
 Account names are hierarchical, colon-delimited paths whose first component is
-one of the five canonical roots (Assets, Liabilities, Equity, Income, Expenses).
+one of the five canonical roots (Assets, Liabilities, Equity, Income, Expenses);
+every other one starts with an uppercase letter or digit and goes on with letters,
+digits, hyphens and underscores.
 Names are validated against a strict grammar so that typos become errors rather
 than silently created accounts.
 """
@@ -9,19 +11,13 @@ than silently created accounts.
 from __future__ import annotations
 
 import enum
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from wealthbraid import _core
 from wealthbraid.engine.errors import InvalidAccountNameError
 
-# Each non-root component starts with an uppercase letter or digit, then allows
-# letters, digits, hyphen, and underscore.
-_COMPONENT_RE = re.compile(r"[A-Z0-9][A-Za-z0-9_-]*")
 _ACCOUNT_SEPARATOR = ":"
-
-# A valid account has a root plus at least one further component.
-_MIN_COMPONENTS = 2
 
 
 class AccountType(enum.Enum):
@@ -86,16 +82,9 @@ def parse_account_name(name: str) -> tuple[AccountType, tuple[str, ...]]:
             contains a malformed component.
 
     """
-    if not name:
-        raise InvalidAccountNameError("Account name must not be empty")
-    components = name.split(_ACCOUNT_SEPARATOR)
-    account_type = AccountType.from_root(components[0])
-    for component in components[1:]:
-        if not _COMPONENT_RE.fullmatch(component):
-            raise InvalidAccountNameError(f"Invalid account component {component!r} in {name!r}")
-    if len(components) < _MIN_COMPONENTS:
-        raise InvalidAccountNameError(f"Account {name!r} needs at least one component below the root")
-    return account_type, tuple(components)
+    _core.check_account_name(name)
+    components = tuple(name.split(_ACCOUNT_SEPARATOR))
+    return AccountType(components[0]), components
 
 
 @dataclass(frozen=True)

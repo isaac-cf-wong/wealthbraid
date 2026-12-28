@@ -16,23 +16,34 @@ wealthbraid.web        human-facing review UI (FastAPI + Jinja2 + vendored htmx)
         │
 wealthbraid.services   deterministic tools: import, categorize, reconcile,
         │              explain, reports, scenarios, review queue
-wealthbraid.book       Book facade (propose / decide), schemas, projection, verify
+wealthbraid.book       Book (propose / decide), state, schemas, verify
+wealthbraid.engine     double-entry values: Decimal amounts, accounts,
+                       transactions, inventories, ledgers, prices
+wealthbraid.store      record envelopes, record log, evidence blobs
         │
-wealthbraid.store      record envelopes, canonical JSON, append-only log, evidence blobs
-wealthbraid.engine     pure double-entry engine: Decimal amounts, accounts,
-                       balancing, inventories, prices (no I/O, stdlib only)
-        │
-wealthbraid._core      compiled Rust core: canonical JSON, record ids, the record log,
-                       the write lock, evidence blobs
+wealthbraid._core      compiled Rust core: all rules, and all reading and writing of records
 ```
 
 The Rust sources are in `crates/`. `crates/core` holds the logic and knows
 nothing about Python; `crates/python` exposes it as `wealthbraid._core`. That
-module is internal: import the Python packages, which are the API.
+module is internal: import the Python packages, which are the API. The core has:
 
-The engine is pure and has no knowledge of files or JSON. The store only
-appends. `BookState` is a pure fold over records. Only `Book.propose` and
-`Book.decide` write.
+| Module              | What it does                                                          |
+| ------------------- | --------------------------------------------------------------------- |
+| `decimal`           | decimal arithmetic that gives the same digits as Python's `decimal`   |
+| `engine`            | names of accounts and commodities, balancing, ledger balances, prices |
+| `schema`            | checks the payload of every kind of record                            |
+| `state`             | folds the records into the state of the book                          |
+| `workflow`          | proposals and decisions                                               |
+| `verify`, `chain`   | the audit                                                             |
+| `store`, `record`   | the files, the write lock, record envelopes                           |
+| `canonical`, `json` | canonical JSON, record identifiers, reading JSON                      |
+
+`BookState` follows from the records alone and never writes; its Python class
+creates objects only for what is asked for. Only the proposals and decisions of
+`Book` write. The Pydantic models in `wealthbraid.book.schema` give payloads to
+Python code with types, and describe them as JSON Schema for agents. The core
+decides whether a payload is valid.
 
 ## On disk
 

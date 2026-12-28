@@ -1,5 +1,8 @@
 //! Python bindings for the wealthbraid ledger core, imported as `wealthbraid._core`.
 
+mod engine;
+mod errors;
+mod state;
 mod store;
 
 use pyo3::exceptions::{PyRecursionError, PyTypeError};
@@ -151,6 +154,12 @@ fn from_value<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>
 mod _core {
     use super::{Bound, PyAny, PyResult, pyfunction, to_value};
 
+    #[pymodule_export]
+    use super::engine::{
+        Ledger, Prices, balance, check_account_name, check_commodity, residual, tolerances,
+    };
+    #[pymodule_export]
+    use super::state::{BookState, Proposal, check_actor, check_data, check_quantity};
     #[pymodule_export]
     use super::store::{
         PendingAppend, RecordReader, RecordStore, create_record, kind_prefix, parse_record,

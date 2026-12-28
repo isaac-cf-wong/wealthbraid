@@ -113,7 +113,8 @@ impl Store {
         self.root.join(".wealthbraid").join("lock")
     }
 
-    fn relative<'a>(&self, path: &'a Path) -> std::path::Display<'a> {
+    /// Shows a path in the book without the folder of the book.
+    pub(crate) fn relative<'a>(&self, path: &'a Path) -> std::path::Display<'a> {
         path.strip_prefix(&self.root).unwrap_or(path).display()
     }
 

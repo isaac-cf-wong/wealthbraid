@@ -8,27 +8,23 @@ amounts of different commodities is an error rather than a silent coercion.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import ClassVar
 
+from wealthbraid import _core
 from wealthbraid.engine.errors import (
     CommodityMismatchError,
     InvalidAmountError,
-    InvalidCommodityError,
 )
-
-# A commodity code: an uppercase letter followed by letters (any case), digits,
-# or the separators ``.``, ``_``, ``-``, ``'`` (for example USD, EUR, BTC, AAPL,
-# VANGUARD-500, USTBillOct). The leading character must be uppercase so a code is
-# never confused with a lowercase metadata key or account component.
-_COMMODITY_RE = re.compile(r"[A-Z][A-Za-z0-9._'-]*")
 
 
 @dataclass(frozen=True)
 class Commodity:
     """A unit in which value is measured: a currency, security, or token.
+
+    A code is an uppercase letter followed by letters (any case), digits, or the
+    separators ``.``, ``_``, ``-``, ``'``: USD, BTC, VANGUARD-500, USTBillOct.
 
     Attributes:
         code: The commodity's canonical code, for example ``"USD"``.
@@ -44,8 +40,7 @@ class Commodity:
             InvalidCommodityError: If the code is empty or malformed.
 
         """
-        if not _COMMODITY_RE.fullmatch(self.code):
-            raise InvalidCommodityError(f"Invalid commodity code: {self.code!r}")
+        _core.check_commodity(self.code)
 
     def __str__(self) -> str:
         """Return the commodity code.

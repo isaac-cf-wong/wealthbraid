@@ -6,6 +6,7 @@
 
 use crate::canonical::Value;
 use crate::decimal::digit_value;
+use crate::message::Message;
 
 /// The fields that hold record identifiers.
 const REFERENCE_KEYS: [&str; 4] = ["evidence", "lines", "subjects", "target"];
@@ -50,7 +51,7 @@ pub fn has_references(value: &Value) -> bool {
 /// # Errors
 ///
 /// With a message, when a reference names a change that has not been produced yet.
-pub fn resolve_references(value: &Value, produced: &[String]) -> Result<Value, String> {
+pub fn resolve_references(value: &Value, produced: &[String]) -> Result<Value, Message> {
     let resolve = |item: &Value| match item {
         Value::String(text) => match referenced(text) {
             None => Ok(item.clone()),
@@ -58,7 +59,9 @@ pub fn resolve_references(value: &Value, produced: &[String]) -> Result<Value, S
                 .get(index)
                 .map(|id| Value::String(id.clone()))
                 .ok_or_else(|| {
-                    format!("reference {text} points at a change that has not been produced yet")
+                    Message::new(format!(
+                        "reference {text} points at a change that has not been produced yet"
+                    ))
                 }),
         },
         item => Ok(item.clone()),
@@ -81,7 +84,7 @@ pub fn resolve_references(value: &Value, produced: &[String]) -> Result<Value, S
                     }?;
                     Ok((key.clone(), item))
                 })
-                .collect::<Result<_, String>>()?,
+                .collect::<Result<_, Message>>()?,
         ),
         Value::Array(items) => Value::Array(
             items
@@ -145,9 +148,9 @@ mod tests {
         for reference in ["$2", "$99999999999999999999999999"] {
             assert_eq!(
                 resolved(&format!(r#"{{"target":"{reference}"}}"#)),
-                Err(format!(
+                Err(Message::new(format!(
                     "reference {reference} points at a change that has not been produced yet"
-                ))
+                )))
             );
         }
     }

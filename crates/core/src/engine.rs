@@ -5,6 +5,7 @@ use std::fmt;
 
 use crate::decimal::{ArithmeticError, Decimal};
 use crate::message::Message;
+use crate::ordered::OrderedMap;
 
 /// A quantity for each commodity code, in the order of the codes.
 pub type Balances = BTreeMap<String, Decimal>;
@@ -22,20 +23,35 @@ pub enum Error {
     UnresolvedElidedAmount(Message),
     /// The postings do not sum to zero.
     Unbalanced(Message),
+    /// The account is not in the ledger.
+    UndeclaredAccount(Message),
+    /// The account is already in the ledger.
+    DuplicateAccount(Message),
     /// A calculation has no result.
     Arithmetic(ArithmeticError),
 }
 
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Error {
+    /// What to tell the user.
+    #[must_use]
+    pub fn message(self) -> Message {
         match self {
             Self::InvalidCommodity(message)
             | Self::InvalidAccountName(message)
             | Self::AmbiguousBalance(message)
             | Self::UnresolvedElidedAmount(message)
-            | Self::Unbalanced(message) => message.fmt(formatter),
-            Self::Arithmetic(error) => write!(formatter, "{error:?}"),
+            | Self::Unbalanced(message)
+            | Self::UndeclaredAccount(message)
+            | Self::DuplicateAccount(message) => message,
+            Self::Arithmetic(ArithmeticError::DivisionByZero) => Message::new("division by zero"),
+            Self::Arithmetic(_) => Message::new("the amounts are too large to calculate with"),
         }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.clone().message().fmt(formatter)
     }
 }
 
@@ -232,6 +248,31 @@ pub struct Step {
     pub price: usize,
 }
 
+impl<D> Price<D> {
+    fn pair(&self) -> (&str, &str) {
+        (&self.base, &self.rate.commodity)
+    }
+}
+
+/// The places of the newest price of each pair of commodities up to a day, in the order in which the
+/// pairs first appear. Of several on the same day, the first counts.
+pub fn latest<D: Ord>(prices: &[Price<D>], on: &D) -> Vec<usize> {
+    let mut places: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let mut found: Vec<usize> = Vec::new();
+    for (index, price) in prices.iter().enumerate() {
+        if price.date > *on {
+            continue;
+        }
+        let place = *places.entry(price.pair()).or_insert(found.len());
+        match found.get_mut(place) {
+            None => found.push(index),
+            Some(best) if price.date > prices[*best].date => *best = index,
+            Some(_) => {}
+        }
+    }
+    found
+}
+
 /// Finds the shortest chain of prices that converts `base` into `quote` on a day.
 ///
 /// For each pair of commodities the latest price up to that day counts, and among several with the
@@ -250,18 +291,9 @@ pub fn conversion<D: Ord>(
     if base == quote {
         return Ok(Some(Vec::new()));
     }
-    let mut latest: BTreeMap<(&str, &str), usize> = BTreeMap::new();
-    for (index, price) in prices.iter().enumerate() {
-        if price.date > *on {
-            continue;
-        }
-        let best = latest
-            .entry((&price.base, &price.rate.commodity))
-            .or_insert(index);
-        if price.date > prices[*best].date {
-            *best = index;
-        }
-    }
+    let latest: BTreeMap<(&str, &str), usize> = (latest(prices, on).into_iter())
+        .map(|index| (prices[index].pair(), index))
+        .collect();
     let mut graph: BTreeMap<&str, BTreeMap<&str, Step>> = BTreeMap::new();
     for (&(from, to), &price) in &latest {
         let rate = &prices[price].rate.quantity;
@@ -293,6 +325,69 @@ pub fn conversion<D: Ord>(
         }
     }
     Ok(None)
+}
+
+/// The balances of a set of accounts, to which balanced transactions are added.
+#[derive(Clone, Debug, Default)]
+pub struct Ledger(OrderedMap<Balances>);
+
+impl Ledger {
+    /// Adds an account.
+    ///
+    /// # Errors
+    ///
+    /// When the ledger has it already.
+    pub fn declare(&mut self, account: &str) -> Result<()> {
+        if self.0.contains(account) {
+            let message = format!("Account already declared: {account}");
+            return Err(Error::DuplicateAccount(Message::new(message)));
+        }
+        self.0.insert(account, Balances::new());
+        Ok(())
+    }
+
+    /// Adds a transaction, given as accounts with their amounts, of which one may be missing.
+    /// Returns that one.
+    ///
+    /// # Errors
+    ///
+    /// When an account is unknown or the transaction does not balance. Nothing is added then.
+    pub fn add(
+        &mut self,
+        accounts: &[String],
+        amounts: &[Option<Amount>],
+        multiplier: &Decimal,
+    ) -> Result<Option<Amount>> {
+        if let Some(unknown) = accounts.iter().find(|account| !self.0.contains(account)) {
+            let message = format!("Account not declared: {unknown}");
+            return Err(Error::UndeclaredAccount(Message::new(message)));
+        }
+        let inferred = balance(amounts, multiplier)?;
+        // Worked out first, so that a failure changes nothing.
+        let mut updated: BTreeMap<&str, Balances> = BTreeMap::new();
+        for (account, amount) in accounts.iter().zip(amounts) {
+            if let Some(amount) = amount.as_ref().or(inferred.as_ref()) {
+                let known = self.0.get(account);
+                let balances = updated.entry(account);
+                let balances = balances.or_insert_with(|| known.cloned().unwrap_or_default());
+                accumulate(balances, amount)?;
+            }
+        }
+        for (account, balances) in updated {
+            self.0.insert(account, balances);
+        }
+        Ok(inferred)
+    }
+
+    /// Adds one posting of a transaction that is known to balance.
+    pub(crate) fn post(&mut self, account: &str, amount: &Amount) -> Result<()> {
+        accumulate(self.0.entry(account), amount)
+    }
+
+    /// The accounts with their balances, in the order in which they were added.
+    pub fn balances(&self) -> impl Iterator<Item = (&str, &Balances)> {
+        self.0.iter()
+    }
 }
 
 #[cfg(test)]

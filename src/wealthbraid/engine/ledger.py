@@ -9,19 +9,17 @@ I/O; persistence lives behind the storage ports.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from decimal import Decimal
 
+from wealthbraid import _core
 from wealthbraid.engine.account import Account
-from wealthbraid.engine.balancing import balance_transaction
-from wealthbraid.engine.errors import (
-    DuplicateAccountError,
-    UndeclaredAccountError,
-)
+from wealthbraid.engine.balancing import DEFAULT_TOLERANCE_MULTIPLIER, quantities, with_inferred
+from wealthbraid.engine.errors import UndeclaredAccountError
 from wealthbraid.engine.inventory import Inventory
+from wealthbraid.engine.money import Commodity
 from wealthbraid.engine.prices import Price, PriceDB
 from wealthbraid.engine.transaction import Transaction
-
-_ZERO = Decimal(0)
 
 
 class Ledger:
@@ -29,9 +27,33 @@ class Ledger:
 
     def __init__(self) -> None:
         """Initialise an empty ledger."""
+        self._core = _core.Ledger()
         self._accounts: dict[str, Account] = {}
         self._transactions: list[Transaction] = []
+        self._load: Callable[[], list[Transaction]] | None = None
         self._prices: list[Price] = []
+
+    @classmethod
+    def from_core(
+        cls, core: _core.Ledger, *, transactions: Callable[[], list[Transaction]], prices: Iterable[Price]
+    ) -> Ledger:
+        """Wrap balances that the compiled core has added up.
+
+        Args:
+            core: The core's ledger.
+            transactions: Returns the transactions behind the balances; called only when they are needed.
+            prices: The exchange rates.
+
+        Returns:
+            The :class:`Ledger`.
+
+        """
+        ledger = cls()
+        ledger._core = core
+        ledger._accounts = {name: Account(name) for name in core.balances()}
+        ledger._load = transactions
+        ledger._prices = list(prices)
+        return ledger
 
     # -- accounts --------------------------------------------------------
 
@@ -46,8 +68,7 @@ class Ledger:
                 exists.
 
         """
-        if account.name in self._accounts:
-            raise DuplicateAccountError(f"Account already declared: {account.name}")
+        self._core.declare(account.name)
         self._accounts[account.name] = account
 
     def is_declared(self, name: str) -> bool:
@@ -112,12 +133,18 @@ class Ledger:
             BalanceError: If the transaction does not balance within tolerance.
 
         """
-        for posting in transaction.postings:
-            if posting.account not in self._accounts:
-                raise UndeclaredAccountError(f"Account not declared: {posting.account}")
-        balanced = balance_transaction(transaction)
-        self._transactions.append(balanced)
+        accounts = [posting.account for posting in transaction.postings]
+        stored = self._stored()
+        inferred = self._core.add(accounts, quantities(transaction.postings), str(DEFAULT_TOLERANCE_MULTIPLIER))
+        balanced = with_inferred(transaction, inferred)
+        stored.append(balanced)
         return balanced
+
+    def _stored(self) -> list[Transaction]:
+        if self._load is not None:
+            self._transactions = self._load()
+            self._load = None
+        return self._transactions
 
     def transactions(self) -> list[Transaction]:
         """Return the stored transactions in insertion order.
@@ -126,7 +153,7 @@ class Ledger:
             A shallow copy of the transaction list.
 
         """
-        return list(self._transactions)
+        return list(self._stored())
 
     # -- prices ----------------------------------------------------------
 
@@ -169,15 +196,10 @@ class Ledger:
             A mapping of account name to its :class:`Inventory`.
 
         """
-        totals: dict[str, dict] = {name: {} for name in self._accounts}
-        for transaction in self._transactions:
-            for posting in transaction.postings:
-                if posting.amount is None:
-                    continue
-                commodity = posting.amount.commodity
-                bucket = totals[posting.account]
-                bucket[commodity] = bucket.get(commodity, _ZERO) + posting.amount.quantity
-        return {name: Inventory(balances) for name, balances in totals.items()}
+        return {
+            name: Inventory({Commodity(code): Decimal(total) for code, total in totals.items()})
+            for name, totals in self._core.balances().items()
+        }
 
     def balance(self, name: str, *, include_subaccounts: bool = True) -> Inventory:
         """Return the balance of an account, optionally rolling up descendants.

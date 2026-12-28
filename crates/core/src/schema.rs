@@ -9,14 +9,12 @@ use std::fmt::Write as _;
 use speedate::{Date, DateTime, DateTimeConfig, MicrosecondsPrecisionOverflowBehavior, TimeConfig};
 use strum::EnumMessage as _;
 
-use crate::canonical::Value;
+use crate::canonical::{Value, python_float};
 use crate::decimal::{Decimal, ParseError};
 use crate::engine::{self, check_account_name, check_commodity};
+use crate::json::MAX_INTEGER_DIGITS;
 use crate::message::Message;
 use crate::record::Kind;
-
-/// Python refuses to read whole numbers with more digits than this from text.
-const MAX_INTEGER_DIGITS: usize = 4300;
 
 /// What a field may hold.
 enum Type {
@@ -215,6 +213,28 @@ pub fn check_change(change: &Value) -> Result<Value, Message> {
     check(&CHANGE, change)
 }
 
+/// Checks a decimal number that is given as text or as an integer, and returns its text.
+///
+/// # Errors
+///
+/// When it is no such number.
+pub fn check_quantity(value: &Value) -> Result<String, Message> {
+    let (text, shown) = match value {
+        Value::String(text) => (text, Message::default().quoted(text)),
+        Value::Number(text) if is_whole(text) => (text, Message::new(text)),
+        _ => {
+            return Err(Message::new(
+                "amounts must be decimal strings, e.g. \"-12.50\" (floats are not accepted)",
+            ));
+        }
+    };
+    match Decimal::parse(text) {
+        Ok(quantity) => Ok(quantity.to_string()),
+        Err(ParseError::NotANumber) => Err(Message::new("not a decimal number: ").then(shown)),
+        Err(ParseError::NotFinite) => Err(Message::new("amount must be finite: ").then(shown)),
+    }
+}
+
 fn check(model: &Model, data: &Value) -> Result<Value, Message> {
     let mut checker = Checker::default();
     if let Some(checked) = checker.model(model, data) {
@@ -390,23 +410,9 @@ impl Checker {
     }
 
     fn quantity(&mut self, value: &Value) -> Option<Value> {
-        let (text, shown) = match value {
-            Value::String(text) => (text, Message::default().quoted(text)),
-            Value::Number(text) if is_whole(text) => (text, Message::new(text)),
-            _ => {
-                return self.wrong(
-                    "Value error, amounts must be decimal strings, e.g. \"-12.50\" (floats are not accepted)",
-                );
-            }
-        };
-        match Decimal::parse(text) {
-            Ok(quantity) => Some(Value::String(quantity.to_string())),
-            Err(ParseError::NotANumber) => {
-                self.problem(Message::new("Value error, not a decimal number: ").then(shown))
-            }
-            Err(ParseError::NotFinite) => {
-                self.problem(Message::new("Value error, amount must be finite: ").then(shown))
-            }
+        match check_quantity(value) {
+            Ok(quantity) => Some(Value::String(quantity)),
+            Err(message) => self.problem(Message::new("Value error, ").then(message)),
         }
     }
 
@@ -626,17 +632,4 @@ fn written_float(text: &str) -> Option<f64> {
 fn without_underscores(text: &str) -> Option<String> {
     let misplaced = text.starts_with('_') || text.ends_with('_') || text.contains("__");
     (!misplaced).then(|| text.replace('_', ""))
-}
-
-/// Writes a number from 0 to 1 as Python's `repr` does.
-fn python_float(number: f64) -> String {
-    if number != 0.0 && number < 1e-4 {
-        // Rust writes 1e-5 where Python writes 1e-05.
-        let text = format!("{number:e}");
-        return match text.split_once("e-") {
-            Some((digits, exponent)) => format!("{digits}e-{exponent:0>2}"),
-            None => text,
-        };
-    }
-    format!("{number:?}")
 }

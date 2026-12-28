@@ -2,17 +2,19 @@
 
 use std::path::PathBuf;
 
-use pyo3::exceptions::{PyOSError, PyValueError};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use wealthbraid_core::record::SCHEMA_VERSION;
-use wealthbraid_core::store::{Error, Pending, Reader, Store, unreadable_head};
-use wealthbraid_core::{Kind, Record, Value, json};
+use wealthbraid_core::store::{Pending, Reader, Store, unreadable_head};
+use wealthbraid_core::{Kind, Record, State, Value, json, verify, workflow};
 
+use crate::errors::{convert, raise, refuse, render};
+use crate::state::{BookState, Proposal};
 use crate::{from_value, to_value};
 
 /// The fields of a record, in the order of the Python class.
-type Fields<'py> = (
+pub(crate) type Fields<'py> = (
     String,
     i64,
     Option<String>,
@@ -24,7 +26,7 @@ type Fields<'py> = (
     i64,
 );
 
-fn fields(py: Python<'_>, record: Record) -> PyResult<Fields<'_>> {
+pub(crate) fn fields(py: Python<'_>, record: Record) -> PyResult<Fields<'_>> {
     let data = from_value(py, &record.data)?;
     Ok(with_data(record, data))
 }
@@ -43,42 +45,7 @@ fn with_data(record: Record, data: Bound<'_, PyAny>) -> Fields<'_> {
     )
 }
 
-/// Raises one of the exceptions that the Python package defines.
-fn raise(py: Python<'_>, class: &str, message: &str) -> PyErr {
-    py.import("wealthbraid.errors")
-        .and_then(|errors| errors.getattr(class)?.call1((message,)))
-        .map_or_else(|error| error, PyErr::from_value)
-}
-
-fn convert(py: Python<'_>, error: Error) -> PyErr {
-    match error {
-        Error::Integrity(message) => raise(py, "IntegrityError", &message),
-        Error::Conflict(message) => raise(py, "ConflictError", &message),
-        Error::NotFound(message) => raise(py, "NotFoundError", &message),
-        Error::Invalid(message) => PyValueError::new_err(message),
-        Error::Io(path, error) => {
-            // From the number, Python picks the exception class, as it does for its own calls.
-            let Some(code) = error.raw_os_error() else {
-                return error.into();
-            };
-            // Python spells the bytes of a path that are not UTF-8 in its own way.
-            let path = path.into_os_string();
-            if cfg!(windows) {
-                PyOSError::new_err((0, error.to_string(), path, code))
-            } else {
-                match py
-                    .import("os")
-                    .and_then(|os| os.call_method1("strerror", (code,))?.extract::<String>())
-                {
-                    Ok(message) => PyOSError::new_err((code, message, path)),
-                    Err(error) => error,
-                }
-            }
-        }
-    }
-}
-
-fn kind(name: &str) -> PyResult<Kind> {
+pub(crate) fn kind(name: &str) -> PyResult<Kind> {
     Kind::from_name(name).map_err(|error| PyValueError::new_err(error.to_string()))
 }
 
@@ -90,7 +57,7 @@ pub fn kind_prefix(name: &str) -> PyResult<&'static str> {
 
 /// Converts the data of a new record to what a reader of its line gets back. Keys that are not text
 /// become text first and are sorted after that; of two keys with the same text, the last one stays.
-fn record_data(data: &Bound<'_, PyAny>) -> PyResult<Value> {
+pub(crate) fn record_data(data: &Bound<'_, PyAny>) -> PyResult<Value> {
     // The data sits one level below the record.
     let text = to_value(data, 1)?.to_canonical_json();
     json::parse(&text).map_err(|error| PyValueError::new_err(error.to_string()))
@@ -131,6 +98,13 @@ pub fn parse_record<'py>(py: Python<'py>, raw: &Bound<'py, PyAny>) -> PyResult<F
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
     fields(py, record)
 }
+
+/// The number of records, the newest record, and the check, record and message of each problem.
+type Report = (
+    usize,
+    Option<String>,
+    Vec<(&'static str, Option<String>, String)>,
+);
 
 /// The files of one book.
 #[pyclass(frozen)]
@@ -218,6 +192,91 @@ impl RecordStore {
             .read_evidence(sha256)
             .map_err(|error| convert(py, error))?;
         Ok(PyBytes::new(py, &content))
+    }
+
+    /// Replay the log, up to a record if one is given.
+    #[pyo3(signature = (at=None))]
+    fn state(&self, py: Python<'_>, at: Option<&str>) -> PyResult<BookState> {
+        let replay = || {
+            let mut state = State::default();
+            for record in self.0.records()? {
+                let record = record?;
+                let last = at == Some(record.id.as_str());
+                state.apply(record);
+                if last {
+                    return Ok(Some(state));
+                }
+            }
+            Ok(at.is_none().then_some(state))
+        };
+        let state = py.detach(replay).map_err(|error| convert(py, error))?;
+        state.map(BookState).ok_or_else(|| {
+            let message = format!("record not found: {}", at.unwrap_or_default());
+            raise(py, "NotFoundError", &message)
+        })
+    }
+
+    /// Audit the book. Returns the number of records, the newest one, and each problem.
+    fn verify(&self, py: Python<'_>) -> PyResult<Report> {
+        let report = py
+            .detach(|| verify::verify(&self.0))
+            .map_err(|error| convert(py, error))?;
+        let problems = report.problems.into_iter();
+        let problems = problems.map(|problem| {
+            let message = render(py, &problem.message);
+            (problem.check, problem.record, message)
+        });
+        Ok((report.records, report.head, problems.collect()))
+    }
+
+    // The caller holds the lock for all of the following.
+
+    fn propose(
+        &self,
+        py: Python<'_>,
+        proposal: &Proposal,
+        recorded_at: &str,
+        auto_apply: bool,
+    ) -> PyResult<String> {
+        py.detach(|| workflow::propose(&self.0, recorded_at, auto_apply, &proposal.get()))
+            .map_err(|error| refuse(py, error))
+    }
+
+    fn decide(
+        &self,
+        py: Python<'_>,
+        operation: &str,
+        recorded_at: &str,
+        actor: &str,
+        verdict: &str,
+        note: Option<&str>,
+    ) -> PyResult<()> {
+        py.detach(|| workflow::decide(&self.0, recorded_at, operation, actor, verdict, note))
+            .map_err(|error| refuse(py, error))
+    }
+
+    #[expect(clippy::needless_pass_by_value, reason = "Python hands over a list")]
+    fn approve_many(
+        &self,
+        py: Python<'_>,
+        operations: Vec<String>,
+        recorded_at: &str,
+        actor: &str,
+        note: Option<&str>,
+    ) -> PyResult<Vec<String>> {
+        py.detach(|| workflow::approve_many(&self.0, recorded_at, &operations, actor, note))
+            .map_err(|error| refuse(py, error))
+    }
+
+    fn reject_obsolete(
+        &self,
+        py: Python<'_>,
+        recorded_at: &str,
+        actor: &str,
+        note: Option<&str>,
+    ) -> PyResult<Vec<String>> {
+        py.detach(|| workflow::reject_obsolete(&self.0, recorded_at, actor, note))
+            .map_err(|error| refuse(py, error))
     }
 }
 
