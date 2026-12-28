@@ -51,7 +51,7 @@ repos:
           - id: typos
             args: []
             # Vendored, minified third-party JavaScript, and recorded output
-            exclude: ^(src/wealthbraid/web/static/htmx\.min\.js|tests/data/.*\.json)$
+            exclude: ^(src/wealthbraid/web/static/htmx\.min\.js|tests/data/.*\.json|crates/core/tests/.*_cases\.txt)$
 
     - repo: https://github.com/rbubley/mirrors-prettier
       rev: v3.10.3

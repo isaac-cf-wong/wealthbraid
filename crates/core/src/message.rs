@@ -36,6 +36,13 @@ impl Message {
         self
     }
 
+    /// Adds another message.
+    #[must_use]
+    pub fn then(mut self, other: Self) -> Self {
+        self.0.extend(other.0);
+        self
+    }
+
     /// Joins the pieces, quoting with `quote`.
     pub fn render(&self, mut quote: impl FnMut(&str) -> String) -> String {
         self.0

@@ -11,6 +11,10 @@ publish.workspace = true
 
 [dependencies]
 sha2.workspace = true
+# Reads dates exactly as Pydantic does, which uses it too.
+speedate.workspace = true
+# Gives access to the wording of its errors.
+strum.workspace = true
 
 # Safe interfaces to the system calls that the standard library lacks: fsync, and asking whether the
 # process that holds a lock still exists.
