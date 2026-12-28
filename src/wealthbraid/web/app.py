@@ -6,7 +6,9 @@ on the loopback interface for the person who owns the book:
 * decisions are recorded as ``human:<user>`` from ``wealthbraid.toml``;
 * requests must arrive from a loopback client address; the UI has no
   authentication, so it refuses to serve anything else, also when a proxy on
-  this machine forwards the request and says so in ``X-Forwarded-For``;
+  this machine says in ``X-Forwarded-For`` or ``X-Real-IP`` that it forwards
+  for another one. This does not make a proxy safe: django-bolt drops a header
+  that holds bytes outside ASCII, and then nothing shows that it was there;
 * the ``Host`` header must be exactly ``127.0.0.1:<port>`` or ``localhost:<port>``,
   which blocks DNS rebinding (this is not authentication);
 * every state-changing request must carry the per-process CSRF token and an
@@ -20,10 +22,11 @@ on the loopback interface for the person who owns the book:
 
 The server is django-bolt. It checks the parameters that a handler declares
 before the middleware runs, so handlers declare none and read the request
-themselves. Three kinds of reply lack the security headers, because the HTTP
-layer sends them before the application sees the request: the reply to
-``OPTIONS *``, the refusal of an overlong URL or header, and the refusal of a
-request that is not valid HTTP.
+themselves. Five kinds of reply lack the security headers, because the HTTP
+layer sends them and the application never sees the request: the reply to
+``OPTIONS *``, the refusal of an overlong URL or header, the refusal of a
+request that is not valid HTTP, the 404 to a WebSocket request, and the interim
+``100 Continue``. None of them holds anything from the book.
 """
 
 from __future__ import annotations
@@ -239,11 +242,11 @@ def _configure_django() -> None:
         # A proxy on this machine connects from loopback. Trusting what it says about its client
         # lets the guard refuse the ones that are not on this machine.
         BOLT_TRUSTED_PROXIES=["127.0.0.1"],
-        # Problems only: a line for every request would fill the service's log.
+        # No line for any request: its path can name a record. The guard logs what fails.
         LOGGING={
             "version": 1,
             "disable_existing_loggers": False,
-            "loggers": {"django.server": {"level": "WARNING"}},
+            "loggers": {"django.server": {"level": "CRITICAL"}},
         },
     )
     django.setup()
@@ -277,14 +280,13 @@ def _field(form: dict[str, list[str]], name: str, default: str | None = None) ->
         The last value sent.
 
     Raises:
-        HTTPException: If a required field is missing.
+        HTTPException: If a required field is missing or empty.
 
     """
-    if name in form:
-        return form[name][-1]
-    if default is None:
-        raise HTTPException(422, f"missing form field {name!r}")
-    return default
+    value = form.get(name, [""])[-1]
+    if value or default is not None:
+        return value or default
+    raise HTTPException(422, f"missing form field {name!r}")
 
 
 def _formatted_error(error: BoltError, request: Request) -> JSON:
@@ -328,7 +330,8 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
         """Return the reply to a request that no handler may see, or ``None``."""
         host = request.headers.get("host", "")
         # What a proxy says about its client may not be an address at all, and django-bolt then skips it.
-        forwarded = [part.strip() for part in request.headers.get("x-forwarded-for", "").split(",") if part.strip()]
+        named = ",".join(request.headers.get(name, "") for name in ("x-forwarded-for", "x-real-ip"))
+        forwarded = [part.strip() for part in named.split(",") if part.strip()]
         if not all(client_is_loopback(address) for address in (request.META.get("REMOTE_ADDR"), *forwarded)):
             return PlainText("wealthbraid only serves loopback clients", status_code=403)
         if not host_allowed(host, port):

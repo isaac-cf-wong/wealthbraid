@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import os
@@ -131,13 +132,17 @@ CASES = [
     (405, "OPTIONS", "/operations/x/decide", None),
     (413, "POST", "/review/approve-all", "csrf={token}&note=" + "x" * 2_000_000),
     (422, "POST", "/operations/x/decide", "csrf={token}"),
+    (422, "POST", "/operations/x/decide", "csrf={token}&verdict="),
+    (422, "POST", "/operations/x/decide", "csrf={token}&verdict=approve&verdict="),
     (422, "POST", "/lines/x/categorize", "csrf={token}"),
     (500, "GET", "/boom", None),
     (501, "BREW", "/", None),
 ]
 
 
-@pytest.mark.parametrize(("status", "method", "path", "body"), CASES, ids=[f"{c[0]}-{c[1]}-{c[2]}" for c in CASES])
+@pytest.mark.parametrize(
+    ("status", "method", "path", "body"), CASES, ids=[f"{c[0]}-{c[1]}-{c[2]}-{(c[3] or '')[:40]}" for c in CASES]
+)
 def test_every_kind_of_reply_carries_the_security_headers(server, status, method, path, body):
     body = body and body.replace("{token}", server.token)
     got, headers, _ = server.send(method, path.replace("{evidence}", server.evidence), body)
@@ -152,6 +157,14 @@ REFUSED = {
     "forwarded for another machine": (403, "GET", None, {"x-forwarded-for": "192.168.1.20"}),
     "forwarded, claiming to be local": (403, "GET", None, {"x-forwarded-for": "127.0.0.1, 192.168.1.20"}),
     "forwarded for no address": (403, "GET", None, {"x-forwarded-for": "unknown"}),
+    "forwarded for another machine, other header": (403, "GET", None, {"x-real-ip": "192.168.1.20"}),
+    "forwarded for no address, other header": (403, "GET", None, {"x-real-ip": "unknown"}),
+    "forwarding headers that disagree": (
+        403,
+        "GET",
+        None,
+        {"x-forwarded-for": "127.0.0.1", "x-real-ip": "192.168.1.20"},
+    ),
     "no token": (403, "POST", "note=x", {}),
     "wrong token": (403, "POST", "csrf=wrong", {}),
     "no form": (403, "POST", None, {}),
@@ -200,14 +213,25 @@ def test_the_redirect_of_a_trailing_slash_stays_on_this_server(server, path, loc
     assert "set-cookie" not in headers
 
 
-def test_a_server_error_is_logged_and_its_reply_says_nothing_about_it(server):
-    assert server.send("GET", "/boom")[2] == b"Internal Server Error"
-    assert "RuntimeError: boom" in server.errors.read_text()
-
-
-def test_requests_are_not_logged(server):
+def test_only_a_server_error_is_logged_and_its_reply_says_nothing_about_it(server):
+    before = len(server.errors.read_text())
+    for status, method, path, body in CASES:
+        if status != 500:
+            server.send(method, path, body and body.replace("{token}", server.token))
     server.send("GET", "/entries?account=Assets:Secret")
-    assert "Secret" not in server.errors.read_text()
+    assert server.errors.read_text()[before:] == ""
+    assert server.send("GET", "/boom?secret=1")[2] == b"Internal Server Error"
+    logged = server.errors.read_text()[before:]
+    assert "RuntimeError: boom" in logged
+    assert "secret" not in logged
+
+
+def test_a_websocket_request_reaches_no_handler(server):
+    server.ran.unlink(missing_ok=True)
+    key = {"sec-websocket-version": "13", "sec-websocket-key": base64.b64encode(bytes(16)).decode()}
+    status, _, body = server.send("GET", "/ran", connection="Upgrade", upgrade="websocket", **key)
+    assert (status, body) == (404, b"WebSocket endpoint not found")
+    assert not server.ran.exists()
 
 
 def test_pages_are_not_compressed(server):

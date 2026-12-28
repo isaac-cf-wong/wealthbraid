@@ -253,10 +253,14 @@ wealthbraid runs for one person on a machine they trust.
   rebinding; it is not authentication. Every write needs the per-process token
   and an `Origin` or `Referer` naming this server. All of this is checked in one
   place, before a handler starts. Every response of the app, including server
-  errors, carries a strict CSP and `Cache-Control: no-store`. Three kinds of
-  reply come from the HTTP layer before the app sees the request, and have
+  errors, carries a strict CSP and `Cache-Control: no-store`. Five kinds of
+  reply come from the HTTP layer, without the app seeing the request, and have
   neither: the reply to `OPTIONS *`, the refusal of an overlong URL or header,
-  and the refusal of a request that is not valid HTTP. Evidence is only served
+  the refusal of a request that is not valid HTTP, the 404 to a WebSocket
+  request, and the interim `100 Continue`. None of them holds anything from the
+  book. Requests that a proxy on the same machine forwards for another one are
+  refused when `X-Forwarded-For` or `X-Real-IP` says so, but don't rely on it:
+  django-bolt drops a header with bytes outside ASCII. Evidence is only served
   as a download. For remote access, use an authenticated tunnel such as
   `ssh -L`.
 - The web server is django-bolt, configured in code: no Django project, no
