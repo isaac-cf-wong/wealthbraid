@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, ErrorKind, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 
@@ -497,20 +497,40 @@ fn target(path: &Path) -> Result<Option<fs::Metadata>> {
     }
 }
 
-/// Reports whether following a link comes back to a link that was already followed.
-fn leads_back(link: &Path) -> bool {
-    let mut seen = HashSet::new();
-    let mut place = link.to_owned();
-    while let Ok(next) = fs::read_link(&place) {
-        let Some(Ok(folder)) = place.parent().map(Path::canonicalize) else {
-            return false;
-        };
-        place = folder.join(next);
-        if !seen.insert(place.clone()) {
-            return true;
+/// The most links that are followed to tell a loop from a long chain; systems give up far earlier.
+const MOST_LINKS: usize = 1000;
+
+/// Reports whether following a path needs a link that is being followed already.
+fn leads_back(path: &Path) -> bool {
+    /// Finds the place of a path without links, or says whether a loop is why there is none.
+    fn follow(
+        path: &Path,
+        open: &mut HashSet<PathBuf>,
+        left: &mut usize,
+    ) -> std::result::Result<PathBuf, bool> {
+        let mut place = PathBuf::new();
+        for part in path.components() {
+            if part == Component::ParentDir {
+                place.pop();
+                continue;
+            }
+            place.push(part);
+            if let Ok(next) = fs::read_link(&place) {
+                *left = left.checked_sub(1).ok_or(false)?;
+                let link = place.clone();
+                if !open.insert(link.clone()) {
+                    return Err(true);
+                }
+                place.pop();
+                place = follow(&place.join(next), open, left)?;
+                open.remove(&link);
+            }
         }
+        Ok(place)
     }
-    false
+
+    std::path::absolute(path)
+        .is_ok_and(|path| follow(&path, &mut HashSet::new(), &mut { MOST_LINKS }) == Err(true))
 }
 
 /// Reports whether a path leads to a file; a link that leads nowhere does not.

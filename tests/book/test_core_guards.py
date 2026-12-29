@@ -146,6 +146,29 @@ def test_a_loop_of_several_links_is_ignored(book, tmp_path):
     assert verify_book(book).ok
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs a system on which anyone may make links")
+@pytest.mark.parametrize(
+    "target", ["link/", "link/.", "./link", "link/x", "link/..", "../evidence/link/", "folder/link"]
+)
+def test_every_form_of_a_loop_is_ignored(book, target):
+    _link(book, "evidence/link", target)
+    (book.root / "evidence" / "folder").symlink_to(".")
+    assert verify_book(book).ok
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a system that follows at most 40 links")
+@pytest.mark.parametrize("length", [45, 3000])
+def test_passing_a_link_again_is_not_a_loop(book, tmp_path, length):
+    """A long chain is not taken for a loop because it goes through one folder link each time."""
+    (tmp_path / "again").symlink_to(".")
+    (tmp_path / "0").write_text("x")
+    for number in range(length):
+        (tmp_path / str(number + 1)).symlink_to(f"again/{number}")
+    _link(book, "evidence/link", tmp_path / str(length))
+    with pytest.raises(OSError, match="evidence/link"):
+        verify_book(book)
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="needs a limit on the memory of a process")
 def test_a_document_is_not_read_whole(book):
     """A process that may use 64 MiB more than it has checks a document of 512 MiB."""

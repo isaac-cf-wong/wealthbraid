@@ -241,8 +241,17 @@ def test_version_works_outside_a_book(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     result = runner.invoke(app, ["--version"])
     assert (result.exit_code, result.stdout) == (0, version("wealthbraid") + "\n")
-    result = runner.invoke(app, ["--version"], env={"WEALTHBRAID_JSON": "1"})
-    assert (result.exit_code, json.loads(result.stdout)) == (0, {"version": version("wealthbraid")})
+    in_json = [(["--version"], {"WEALTHBRAID_JSON": "1"}), (["--version", "--json"], {}), (["--json", "--version"], {})]
+    for arguments, env in in_json:
+        result = runner.invoke(app, arguments, env=env)
+        assert (result.exit_code, json.loads(result.stdout)) == (0, {"version": version("wealthbraid")})
+
+
+def test_json_may_come_before_the_command(cli_book):
+    assert json.loads(wb(cli_book, "--json", "ops", "list").stdout) == []
+    assert error_of(wb(cli_book, "--json", "ops", "show", "opr_none"))["code"] == "not_found"
+    # The next command in the same process does not inherit it.
+    assert wb(cli_book, "ops", "list").stdout == "no operations\n"
 
 
 # -- error shapes -----------------------------------------------------------------------

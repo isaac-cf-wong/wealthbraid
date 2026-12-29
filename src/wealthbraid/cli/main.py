@@ -38,6 +38,11 @@ app = typer.Typer(
 )
 
 
+def _set_json(wanted: bool) -> bool:
+    OPTIONS.json = wanted
+    return wanted
+
+
 def _print_version(wanted: bool) -> None:
     if wanted:
         typer.echo(json.dumps({"version": __version__}) if json_wanted(flag=False) else __version__)
@@ -59,8 +64,11 @@ def main(
             help="Who is acting: human:<name> or agent:<name> (default: $WEALTHBRAID_ACTOR, then the book's setting).",
         ),
     ] = None,
+    _json: Annotated[
+        bool, typer.Option("--json", callback=_set_json, is_eager=True, help="Print machine-readable JSON to stdout.")
+    ] = False,
     _version: Annotated[
-        bool, typer.Option("--version", callback=_print_version, is_eager=True, help="Print the version and exit.")
+        bool, typer.Option("--version", callback=_print_version, help="Print the version and exit.")
     ] = False,
 ) -> None:
     """Select the book and actor for the command."""

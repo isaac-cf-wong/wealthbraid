@@ -2,7 +2,7 @@
 
 Output contract (stable for agents):
 
-* With ``--json`` (or ``WEALTHBRAID_JSON=1``) stdout carries exactly one JSON
+* With ``--json``, before or after the command (or ``WEALTHBRAID_JSON=1``), stdout carries exactly one JSON
   document and nothing else.
 * Errors go to stderr; with ``--json`` they are ``{"error": {"code", "message"}}``.
 * Exit codes: 0 ok, 1 error (``io`` for file-system failures), 2 usage, 3 not
@@ -61,6 +61,7 @@ class GlobalOptions:
 
     book: Path | None = None
     actor: str | None = None
+    json: bool = False
 
 
 OPTIONS = GlobalOptions()
@@ -74,10 +75,10 @@ def json_wanted(flag: bool) -> bool:
         flag: The command's ``--json`` flag.
 
     Returns:
-        ``True`` if the flag or ``WEALTHBRAID_JSON`` asks for JSON.
+        ``True`` if the flag, ``--json`` before the command, or ``WEALTHBRAID_JSON`` asks for JSON.
 
     """
-    return flag or os.environ.get(JSON_ENV, "").lower() in ("1", "true", "yes")
+    return flag or OPTIONS.json or os.environ.get(JSON_ENV, "").lower() in ("1", "true", "yes")
 
 
 def open_book() -> Book:

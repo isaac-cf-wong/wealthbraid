@@ -390,6 +390,7 @@ def test_the_file_of_a_proposed_document_is_accepted_whatever_is_decided(funded_
     leftover = funded_book.leftover_documents([funded_book.state().operations[operation]])
     assert leftover == ([path] if verdict == "reject" else [])
     if leftover:
+        path.chmod(0o600)  # Windows does not delete a read-only file.
         path.unlink()
         assert verify_book(funded_book).ok
         assert funded_book.leftover_documents([funded_book.state().operations[operation]]) == []
