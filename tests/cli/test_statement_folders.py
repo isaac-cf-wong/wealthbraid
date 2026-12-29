@@ -14,7 +14,7 @@ from wealthbraid.book.book import Book
 from wealthbraid.book.verify import verify_book
 from wealthbraid.cli.main import app
 from wealthbraid.errors import UsageError
-from wealthbraid.services.evidence import _START, coverage, name_pattern, write_coverage
+from wealthbraid.services.evidence import _START, _month, coverage, name_pattern, write_coverage
 
 
 def _pdf(text: str) -> bytes:
@@ -144,6 +144,23 @@ def test_a_file_that_may_not_be_read_does_not_stop_the_others(folder, run):
     assert _statuses(report) == {"202501.pdf": "refused", "202502.pdf": "registered"}
 
 
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder that may not be read")
+def test_a_link_that_cannot_be_followed_does_not_stop_the_others(folder, run, tmp_path):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / "a.pdf").write_bytes(_pdf("locked"))
+    (folder / "202503.pdf").symlink_to(locked / "a.pdf")
+    (folder / ".hidden.pdf").symlink_to(locked / "a.pdf")
+    (folder / "202504.pdf").symlink_to(tmp_path / "missing.pdf")
+    locked.chmod(0)
+    try:
+        report = run("add-dir", folder, "--source", "Bank", code=4)
+    finally:
+        locked.chmod(0o700)
+    refused = {"202503.pdf": "refused", "202504.pdf": "refused"}
+    assert _statuses(report) == {"202501.pdf": "registered", "202502.pdf": "registered", **refused}
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="needs a system that allows any bytes in a file name")
 def test_a_name_that_is_not_utf_8_does_not_stop_the_others(folder, run):
     (folder / os.fsdecode(b"202412.\xff.pdf")).write_bytes(_pdf("odd"))
@@ -188,6 +205,26 @@ def test_an_empty_pattern_is_refused():
 
 
 # -- coverage -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "month"),
+    [
+        ("202501.pdf", "2025-01"),
+        ("bank-2025-01-31.pdf", "2025-01"),
+        ("012025.pdf", "2025-01"),
+        ("bank_01-2025.pdf", "2025-01"),
+        ("01_2025-03.pdf", "2025-03"),
+        ("01-2025_02-2025.pdf", None),
+        ("2025-01_2025-02.pdf", None),
+        ("01-02-2025.pdf", None),
+        ("1-02-2025.pdf", None),
+        ("31012025.pdf", None),
+        ("132025.pdf", None),
+    ],
+)
+def test_the_month_of_a_file_name(name, month):
+    assert _month(name) == month
 
 
 def _record(book, source, *names):

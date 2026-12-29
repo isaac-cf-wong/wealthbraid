@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,10 @@ from wealthbraid.book.state import BookState
 from wealthbraid.errors import NotFoundError, UsageError, ValidationError
 
 _MONTH = re.compile(r"(?<![0-9])((?:19|20)[0-9]{2})[-_.]?(0[1-9]|1[0-2])(?:[-_.]?(?:0[1-9]|[12][0-9]|3[01]))?(?![0-9])")
+# The month first. After a day, as in 01-02-2025, it does not count: nobody can tell which number is the month.
+_MONTH_FIRST = re.compile(
+    r"(?<![0-9])(?<!(?<![0-9])[0-9][-_.])(?<!(?<![0-9])[0-9]{2}[-_.])(0[1-9]|1[0-2])[-_.]?((?:19|20)[0-9]{2})(?![0-9])"
+)
 # The year and the month in the form of a file name. The MM in a word such as SUMMER is not a month.
 _PLACEHOLDER = re.compile(r"YYYY|(?<=YYYY)MM|(?<![A-Z])MM(?![A-Z])|(?<![A-Z])MM(?=YYYY)")
 _START = "<!-- wealthbraid evidence coverage: start -->"
@@ -46,26 +51,21 @@ def add_folder(book: Book, folder: Path, *, actor: str, source: str, pattern: st
     """
     if not folder.is_dir():
         raise NotFoundError(f"folder not found: {folder}")
-    paths = sorted(path for path in folder.iterdir() if path.is_file() and not path.name.startswith("."))
-    if not paths:
-        raise NotFoundError(f"no files in {folder}")
     names = name_pattern(pattern)
     known = _known(book.state())
     files, documents = [], []
-    for path in paths:
+    for path in sorted(path for path in folder.iterdir() if not path.name.startswith(".")):
+        document = None
         try:
-            path.name.encode()
-        except UnicodeEncodeError:
-            shown = path.name.encode(errors="backslashreplace").decode()
-            files.append({"file": shown, "status": "refused", "reason": "the name is not valid UTF-8"})
-            continue
-        if not names.fullmatch(path.name):
-            files.append({"file": path.name, "status": "refused", "reason": f"the name does not match {pattern}"})
-            continue
-        try:
-            document = book.store_document(path.read_bytes(), filename=path.name, source=source)
+            if not stat.S_ISREG(path.stat().st_mode):
+                continue
+            reason = _name_problem(path.name, names, pattern)
+            if not reason:
+                document = book.store_document(path.read_bytes(), filename=path.name, source=source)
         except OSError as exc:
-            files.append({"file": path.name, "status": "refused", "reason": f"cannot be read or stored: {exc}"})
+            reason = f"cannot be read or stored: {exc.strerror}"
+        if document is None:
+            files.append({"file": _printable(path.name), "status": "refused", "reason": reason})
             continue
         row = {"file": path.name, "sha256": document.sha256}
         if document.sha256 in known:
@@ -75,6 +75,8 @@ def add_folder(book: Book, folder: Path, *, actor: str, source: str, pattern: st
             known[document.sha256] = ("present", path.name)
             documents.append(document)
             files.append({**row, "status": "registered"})
+    if not files:
+        raise NotFoundError(f"no files in {folder}")
     operation = book.record_documents(documents, actor=actor) if documents else None
     recorded = book.state().evidence_by_sha
     for row in files:
@@ -83,6 +85,18 @@ def add_folder(book: Book, folder: Path, *, actor: str, source: str, pattern: st
             if row["evidence"] is None:
                 row["status"] = "waiting"
     return {"files": files, "operation": operation.id if operation else None}
+
+
+def _name_problem(name: str, names: re.Pattern[str], pattern: str) -> str | None:
+    """Why a file cannot be recorded under its name; ``None`` if it can."""
+    if name != _printable(name):
+        return "the name is not valid UTF-8"
+    return None if names.fullmatch(name) else f"the name does not match {pattern}"
+
+
+def _printable(name: str) -> str:
+    """A file name, with the bytes that are not UTF-8 written out."""
+    return name.encode(errors="backslashreplace").decode()
 
 
 def _known(state: BookState) -> dict[str, tuple[str, str]]:
@@ -155,7 +169,10 @@ def coverage(state: BookState) -> list[dict[str, Any]]:
 
 def _month(filename: str) -> str | None:
     """The month in a file name, as ``YYYY-MM``; ``None`` unless there is exactly one."""
-    months = {f"{year}-{month}" for year, month in _MONTH.findall(filename)}
+    year_first = _MONTH.findall(filename)
+    month_first = [(year, month) for month, year in _MONTH_FIRST.findall(filename)]
+    # 01-2025_02-2025 also holds 2025_02; the reading that finds more is right, and 01_2025-03 is the third month.
+    months = {"-".join(found) for found in (month_first if len(month_first) > len(year_first) else year_first)}
     return months.pop() if len(months) == 1 else None
 
 
@@ -209,7 +226,10 @@ def write_coverage(path: Path, rows: Iterable[dict[str, Any]]) -> bool:
 
 
 def _replace(path: Path, content: bytes) -> None:
-    """Write a file so that a failure, such as a full disk, leaves the old one as it was."""
+    """Write a file so that a failure, such as a full disk, leaves the old one as it was.
+
+    The new file gets the permissions of the old one, but not its access control list, if it has one.
+    """
     path = path.resolve()  # A link stays a link.
     exists = path.exists()
     if exists:

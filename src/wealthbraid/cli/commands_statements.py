@@ -120,7 +120,7 @@ def evidence_coverage_command(
 ) -> None:
     """Show which months the recorded statements of each source cover, and which are missing.
 
-    The month comes from the file name, such as 202501.pdf or bank-2025-01-31.csv. Any number of that form counts,
+    The month comes from the file name, such as 202501.pdf, bank-2025-01-31.csv or 01-2025.pdf. Any such number counts,
     so an account number such as 202501 is taken for a month too.
     """
     data: dict[str, Any] = {"sources": coverage(read_state(at))}
