@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 from pathlib import Path
@@ -119,6 +120,18 @@ def test_the_check_notices_a_command_that_does_not_exist(command):
         _check_command(shlex.split(command)[1:])
 
 
+def _fields(data) -> set[str]:
+    """Collect the names in a JSON document, each alone and after the one it is in."""
+    if isinstance(data, list):
+        return set().union(*(_fields(item) for item in data))
+    names = set()
+    for key, value in data.items() if isinstance(data, dict) else ():
+        names |= {key, *_fields(value)}
+        if isinstance(value, dict):
+            names |= {f"{key}.{inner}" for inner in value}
+    return names
+
+
 def test_the_loop_works_as_written(tmp_path, monkeypatch):
     """Run every shell command of the skill in order, with a human who approves what waits."""
     work = tmp_path / "work"
@@ -173,6 +186,14 @@ def test_the_loop_works_as_written(tmp_path, monkeypatch):
     assert len(ran) > 15
     [reconciled] = [data for command, data in results.items() if " reconcile " in command]
     assert reconciled["comparison"]["difference"] == "0.00"
+    [picked] = [data for command, data in results.items() if "picks.json" in command]
+    change = picked["operation"]["changes"][0]
+    assert change["rationale"] == "The payee is a railway company. (confidence 0.85)"
+    # Fields that the text names, apart from file names and a kind of change that look the same.
+    codes = re.findall(r"`([a-z]+(?:[._][a-z]+)+)`", FENCE_RE.sub("", skill_text()))
+    fields = set(codes) - {"wealthbraid.toml", "picks.json", "account.open"}
+    assert len(fields) >= 4
+    assert fields <= _fields([data for _, data in ran])
     final = Book(root).state()
     assert not final.integrity_issues
     assert len(final.entries) == 3
@@ -261,3 +282,65 @@ def test_an_edited_copy_is_replaced_only_by_force(home, edit):
 
     assert installed("claude", "--force") == [(path, "updated")]
     assert installed("claude") == [(path, "unchanged")]
+
+
+def _link(path: Path, target: Path, *, directory: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.symlink_to(target, target_is_directory=directory)
+    except OSError:
+        pytest.skip("this system does not let the test make links")
+
+
+@pytest.mark.parametrize("target", ["missing", "foreign", "ours"])
+def test_a_link_in_place_of_the_file_is_never_written_through(home, tmp_path, target):
+    path = home / ".claude" / "skills" / "wealthbraid" / "SKILL.md"
+    other = tmp_path / "other.md"
+    if target == "foreign":
+        other.write_text("Something else.\n", encoding="utf-8")
+    elif target == "ours":
+        other.write_bytes(commands_skill._stamped("An older text.\n"))
+    before = other.read_bytes() if other.exists() else None
+    _link(path, other)
+
+    assert skill("install", "claude").exit_code == 7
+    assert path.is_symlink()
+    assert installed("claude", "--force") == [(str(path), "updated")]
+    assert not path.is_symlink()
+    assert (other.read_bytes() if other.exists() else None) == before
+
+
+def test_a_linked_skills_folder_is_used(home, tmp_path):
+    """People who keep their settings elsewhere link the folder; that is where the skill belongs."""
+    (tmp_path / "dotfiles").mkdir()
+    _link(home / ".claude" / "skills", tmp_path / "dotfiles", directory=True)
+    installed("claude")
+    assert (tmp_path / "dotfiles" / "wealthbraid" / "SKILL.md").exists()
+
+
+@pytest.mark.parametrize("obstacle", ["file", "read-only folder"])
+def test_nothing_is_installed_if_one_place_fails(home, monkeypatch, obstacle):
+    monkeypatch.setattr(commands_skill, "skill_text", lambda: "An older text.\n")
+    [(path, _)] = installed("codex")
+    before = Path(path).read_bytes()
+    monkeypatch.undo()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    skills = home / ".claude" / "skills"
+    skills.parent.mkdir()
+    if obstacle == "file":
+        skills.write_text("", encoding="utf-8")
+    else:
+        if os.name == "nt" or os.geteuid() == 0:
+            pytest.skip("folder permissions do not stop this user")
+        skills.mkdir(mode=0o500)
+
+    assert skill("install", "codex", "claude").exit_code in (1, 2)
+    assert Path(path).read_bytes() == before
+    assert [p.name for p in Path(path).parent.iterdir()] == ["SKILL.md"]
+
+
+def test_an_unchanged_copy_is_not_written_again(home):
+    [(path, _)] = installed("claude")
+    os.utime(path, (1, 1))
+    assert installed("claude") == [(path, "unchanged")]
+    assert Path(path).stat().st_mtime == 1

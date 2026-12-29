@@ -27,7 +27,8 @@ wealthbraid skill install claude codex
 - **An agent without skills:** `wealthbraid skill show` prints the text, for you
   to add to the agent's instructions.
 - **Update:** run the same `install` command after an upgrade of wealthbraid. It
-  replaces its own file, but not one that you edited, unless you pass `--force`.
+  replaces its own file, but not one that you edited or replaced by a link,
+  unless you pass `--force`.
 - **Remove:** delete the `wealthbraid` folder at the place in the table.
 
 The skill gives an agent no rights, and takes none away. An agent with a shell

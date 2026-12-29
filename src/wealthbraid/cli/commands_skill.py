@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from enum import StrEnum
 from importlib.resources import files
@@ -63,6 +64,25 @@ def _is_unedited(content: bytes) -> bool:
     return match is not None and hashlib.sha256(match[1]).hexdigest() == match[2].decode()
 
 
+def _write_all(paths: list[Path], content: bytes) -> None:
+    """Write the same content to every path, or change none of them if a folder can't be written to.
+
+    A link in place of a file is replaced, never followed.
+    """
+    parts = {path: path.with_name(f".{path.name}.{os.getpid()}") for path in paths}
+    try:
+        for path, part in parts.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with part.open("xb") as file:
+                file.write(content)
+        for path, part in parts.items():
+            part.replace(path)
+    finally:
+        for part in parts.values():
+            if part.exists():
+                part.unlink()
+
+
 @handle_errors
 def skill_show_command(as_json: JsonOption = False) -> None:
     """Print the skill."""
@@ -81,7 +101,9 @@ def skill_install_command(
     directory: Annotated[
         Path | None, typer.Option("--dir", help="Another skills folder, for an agent that is not listed.")
     ] = None,
-    force: Annotated[bool, typer.Option("--force", help="Replace a copy that was edited.")] = False,
+    force: Annotated[
+        bool, typer.Option("--force", help="Replace a file that was edited or is not from this command.")
+    ] = False,
     as_json: JsonOption = False,
 ) -> None:
     """Install the skill for one or more agents, or update it."""
@@ -97,21 +119,19 @@ def skill_install_command(
     content = _stamped(skill_text())
     installed = []
     # Several agents can share a folder. Every file is checked before the first one is written.
+    # This command never makes a link in place of the file, so one that is there counts as foreign.
     for path in dict.fromkeys(folder / SKILL_NAME / "SKILL.md" for folder in folders):
         status = "created"
-        if path.exists():
-            existing = path.read_bytes()
-            if not force and not _is_unedited(existing):
+        if path.is_symlink() or path.exists():
+            existing = None if path.is_symlink() else path.read_bytes()
+            if not force and (existing is None or not _is_unedited(existing)):
                 raise ConflictError(
                     f"{path} was edited or not written by this command; nothing was installed. "
                     "Pass --force to replace it"
                 )
             status = "unchanged" if existing == content else "updated"
         installed.append({"path": str(path), "status": status})
-    for item in installed:
-        path = Path(item["path"])
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+    _write_all([Path(item["path"]) for item in installed if item["status"] != "unchanged"], content)
 
     def text(d: dict[str, Any]) -> str:
         return "\n".join(f"{item['status']}: {item['path']}" for item in d["installed"])
