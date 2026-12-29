@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import datetime as dt
 import mimetypes
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +48,11 @@ def check_actor(actor: str) -> str:
     """
     _core.check_actor(actor)
     return actor
+
+
+def _documents(operation: OperationState) -> set[str]:
+    """The digests of the documents that an operation proposes."""
+    return {change.data["sha256"] for change in operation.data.changes if change.kind == "evidence"}
 
 
 class Book:
@@ -218,6 +223,31 @@ class Book:
         """
         with self.store.lock():
             return self.store.reject_obsolete(actor=actor, note=note)
+
+    def leftover_documents(self, operations: Iterable[OperationState], state: BookState | None = None) -> list[Path]:
+        """Find the files that rejected operations left behind.
+
+        A proposal stores its documents before anyone decides on it, and a
+        rejection deletes nothing.
+
+        Args:
+            operations: The operations to look at; only rejected ones count.
+            state: The book state; read from the book when omitted.
+
+        Returns:
+            Sorted paths of stored documents that neither an evidence record nor
+            a pending proposal needs.
+
+        """
+        rejected = {digest for op in operations if op.status == "rejected" for digest in _documents(op)}
+        if not rejected:
+            return []
+        state = state or self.state()
+        rejected -= set(state.evidence_by_sha)
+        for operation in state.operations.values():
+            if operation.status == "pending":
+                rejected -= _documents(operation)
+        return sorted(path for path in map(self.store.evidence_path, rejected) if path.is_file())
 
     def add_evidence(
         self,

@@ -41,6 +41,7 @@ import logging
 import mimetypes
 import secrets
 import signal
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
@@ -325,6 +326,10 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
     csrf_token = secrets.token_urlsafe(32)
     actor = book.config.human_actor
 
+    def card(state: BookState, operation: OperationState) -> dict[str, Any]:
+        leftover = book.leftover_documents([operation], state)
+        return {**operation_view(state, operation), "leftover_files": [str(path) for path in leftover]}
+
     def render(request: Request, name: str, context: dict[str, Any], status_code: int = 200) -> HTML:
         state = context.get("state")
         counts = review_queue(state)["counts"] if isinstance(state, BookState) else None
@@ -438,7 +443,9 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
             },
         )
 
-    def review_page(request: Request, *, error: str | None = None, status_code: int = 200) -> HTML:
+    def review_page(
+        request: Request, *, error: str | None = None, leftover: Sequence[Path] = (), status_code: int = 200
+    ) -> HTML:
         state = book.state()
         queue = review_queue(state)
         pending = [operation_view(state, state.operations[row["id"]]) for row in queue["pending_operations"]]
@@ -446,7 +453,14 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
         return render(
             request,
             "review.html",
-            {"state": state, "queue": queue, "pending": pending, "approvable": approvable, "bulk_error": error},
+            {
+                "state": state,
+                "queue": queue,
+                "pending": pending,
+                "approvable": approvable,
+                "bulk_error": error,
+                "leftover_files": [str(path) for path in leftover],
+            },
             status_code=status_code,
         )
 
@@ -473,7 +487,7 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
         operation = state.operations.get(request.params["operation_id"])
         if operation is None:
             raise HTTPException(404, "operation not found")
-        return render(request, "operation.html", {"state": state, "op": operation_view(state, operation)})
+        return render(request, "operation.html", {"state": state, "op": card(state, operation)})
 
     @app.post("/operations/{operation_id}/decide")
     def decide(request: Request) -> Any:
@@ -492,15 +506,18 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
             return render(
                 request,
                 "_operation_card.html",
-                {"state": state, "op": operation_view(state, operation), "error": error},
+                {"state": state, "op": card(state, operation), "error": error},
             )
         # Redirect to the id stored in the book, never to the raw path parameter.
         return Redirect(f"/operations/{operation.id}", status_code=303)
 
     @app.post("/review/reject-obsolete")
     def reject_obsolete(request: Request) -> Any:
-        book.reject_obsolete(actor=actor)
-        return Redirect("/review", status_code=303)
+        rejected = book.reject_obsolete(actor=actor)
+        state = book.state()
+        leftover = book.leftover_documents([state.operations[operation_id] for operation_id in rejected], state)
+        # A redirect would lose which files these rejections left on disk.
+        return review_page(request, leftover=leftover) if leftover else Redirect("/review", status_code=303)
 
     @app.post("/review/approve-all")
     def approve_all(request: Request) -> Any:

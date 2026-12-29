@@ -7,7 +7,8 @@ Verification rebuilds everything from the files on disk and checks that:
 * the head anchor names the last record, so records deleted from the end of
   the log are noticed, and no unexpected files sit under ``records/``;
 * every evidence blob exists and still hashes to its recorded digest, and every
-  other file under ``evidence/`` has the bytes of a recorded document;
+  other file under ``evidence/`` has the bytes of a document that a record or a
+  proposal names, whatever was decided on the proposal;
 * the projection raises no invariant issues (balancing, accounts, provenance);
 * no operation was approved without its changes being applied.
 """

@@ -14,6 +14,7 @@ from wealthbraid.cli.common import (
     JsonOption,
     emit,
     handle_errors,
+    leftover_lines,
     open_book,
     operation_json,
     operation_text,
@@ -55,7 +56,7 @@ def propose_command(
         raise UsageError(f"proposal is missing: {', '.join(sorted(missing))}")
     book = open_book()
     operation = book.propose(
-        actor=resolve_actor(book),
+        actor=resolve_actor(book, deciding=approve),
         tool=proposal["tool"],
         summary=proposal["summary"],
         changes=proposal["changes"],
@@ -128,7 +129,7 @@ def ops_approve_command(
 ) -> None:
     """Approve a pending operation and apply its changes (humans only)."""
     book, _ = _operation(operation_id)
-    operation = book.decide(operation_id, actor=resolve_actor(book), verdict="approve", note=note)
+    operation = book.decide(operation_id, actor=resolve_actor(book, deciding=True), verdict="approve", note=note)
     emit(operation_json(operation), as_json, operation_text)
 
 
@@ -140,8 +141,9 @@ def ops_reject_command(
 ) -> None:
     """Reject a pending operation (humans only); nothing is applied."""
     book, _ = _operation(operation_id)
-    operation = book.decide(operation_id, actor=resolve_actor(book), verdict="reject", note=note)
-    emit(operation_json(operation), as_json, operation_text)
+    operation = book.decide(operation_id, actor=resolve_actor(book, deciding=True), verdict="reject", note=note)
+    leftover = [str(path) for path in book.leftover_documents([operation])]
+    emit({**operation_json(operation), "leftover_files": leftover}, as_json, operation_text)
 
 
 @handle_errors
@@ -151,8 +153,16 @@ def ops_reject_obsolete_command(
 ) -> None:
     """Reject every pending operation that can no longer apply (humans only)."""
     book = open_book()
-    rejected = book.reject_obsolete(actor=resolve_actor(book), note=note)
-    emit({"rejected": rejected}, as_json, lambda d: f"Rejected {len(d['rejected'])} obsolete operation(s).")
+    rejected = book.reject_obsolete(actor=resolve_actor(book, deciding=True), note=note)
+    state = book.state()
+    leftover = [str(path) for path in book.leftover_documents([state.operations[i] for i in rejected], state)]
+    emit(
+        {"rejected": rejected, "leftover_files": leftover},
+        as_json,
+        lambda d: "\n".join(
+            [f"Rejected {len(d['rejected'])} obsolete operation(s).", *leftover_lines(d["leftover_files"])]
+        ),
+    )
 
 
 @handle_errors

@@ -83,6 +83,177 @@ def test_invalid_actor_is_refused_even_for_reads(cli_book, actor):
     assert result.exit_code == 6
 
 
+def _set_default_actor(book: Path, value: str) -> None:
+    settings = book / "wealthbraid.toml"
+    text = settings.read_text()
+    assert text.count("[user]\n") == 1
+    settings.write_text(text.replace("[user]\n", f"[user]\nactor = {value}\n"))
+
+
+def _records(book: Path) -> list[dict]:
+    return [json.loads(line) for path in sorted((book / "records").rglob("*.jsonl")) for line in path.open()]
+
+
+def _add_document(book: Path, *actor: str, env: dict | None = None) -> str:
+    """Add a new document and return the actor that the log names for it."""
+    document = book.parent / "document.txt"
+    document.write_text(f"synthetic {len(_records(book))}")
+    result = wb(book, *actor, "evidence", "add", str(document), "--json", env=env)
+    assert result.exit_code == 0, result.output
+    return next(record["actor"] for record in reversed(_records(book)) if record["kind"] == "operation")
+
+
+def test_the_book_setting_is_the_last_source_of_the_actor(cli_book, monkeypatch):
+    monkeypatch.delenv("WEALTHBRAID_ACTOR", raising=False)
+    _set_default_actor(cli_book, '"human:setting"')
+    variable = {"WEALTHBRAID_ACTOR": "agent:variable"}
+    assert _add_document(cli_book) == "human:setting"
+    assert _add_document(cli_book, env=variable) == "agent:variable"
+    assert _add_document(cli_book, "--actor", "agent:option", env=variable) == "agent:option"
+    assert _add_document(cli_book, "--actor", "agent:option") == "agent:option"
+
+
+@pytest.mark.parametrize(("option", "env"), [((), {}), (("--actor", ""), {}), ((), {"WEALTHBRAID_ACTOR": ""})])
+def test_a_write_without_any_actor_names_the_three_sources(cli_book, monkeypatch, option, env):
+    """An empty option or variable is a mistake and does not fall back to the setting."""
+    monkeypatch.delenv("WEALTHBRAID_ACTOR", raising=False)
+    if option or env:
+        _set_default_actor(cli_book, '"human:alice"')
+    document = cli_book.parent / "document.txt"
+    document.write_text("synthetic")
+    before = _records(cli_book)
+    result = wb(cli_book, *option, "evidence", "add", str(document), "--json", env=env)
+    assert result.exit_code == 6
+    message = error_of(result)["message"]
+    for source in ("--actor", "WEALTHBRAID_ACTOR", "`actor` under [user] in wealthbraid.toml"):
+        assert source in message
+    assert _records(cli_book) == before
+
+
+ENTRY = ["--date", "2026-02-02", "-p", "Expenses:Food 5", "-p", "Assets:Bank:Checking", "--reasoning", "r"]
+PROPOSAL = {
+    "tool": "t",
+    "summary": "s",
+    "reasoning": "r",
+    "confidence": 0.5,
+    "changes": [{"kind": "account.open", "data": {"account": "Assets:Cash", "date": "2026-01-01"}}],
+}
+DECISIONS = {
+    "ops approve": ["ops", "approve", "OPERATION"],
+    "ops reject": ["ops", "reject", "OPERATION"],
+    "ops reject-obsolete": ["ops", "reject-obsolete"],
+    "propose": ["propose", "-", "--approve"],
+    "open": ["open", "Assets:Cash", "--date", "2026-01-01", "--approve"],
+    "close": ["close", "Expenses:Food", "--date", "2026-03-01", "--approve"],
+    "add": ["add", *ENTRY, "--approve"],
+    "correct": ["correct", "ENTRY", "--reason", "r", "--payee", "Shop", "--approve"],
+    "void": ["void", "ENTRY", "--reason", "r", "--approve"],
+    "price": ["price", "USD", "0.9", "EUR", "--date", "2026-02-01", "--approve"],
+}
+
+
+@pytest.mark.parametrize("command", DECISIONS)
+def test_the_book_setting_never_decides(cli_book, monkeypatch, command):
+    monkeypatch.delenv("WEALTHBRAID_ACTOR", raising=False)
+    entry = json.loads(wb(cli_book, *HUMAN, "add", *ENTRY, "--approve", "--json").stdout)["results"][0]
+    _set_default_actor(cli_book, '"human:alice"')
+    names = {"OPERATION": _pending(cli_book), "ENTRY": entry}
+    arguments = [names.get(argument, argument) for argument in DECISIONS[command]]
+    before = _records(cli_book)
+    result = wb(cli_book, *arguments, "--json", stdin=json.dumps(PROPOSAL))
+    assert result.exit_code == 6, result.output
+    assert "does not count for decisions" in error_of(result)["message"]
+    assert _records(cli_book) == before
+    # The same command is fine when it names the human, so nothing else refused it.
+    named = wb(cli_book, *HUMAN, *arguments, "--json", stdin=json.dumps(PROPOSAL))
+    assert named.exit_code == 0, named.output
+
+
+def test_every_command_that_can_approve_is_checked():
+    """A new command with ``--approve`` has to join the test above."""
+    import typer
+
+    def walk(command, path):
+        for name, child in getattr(command, "commands", {}).items():
+            yield from walk(child, [*path, name])
+        if any("--approve" in getattr(parameter, "opts", []) for parameter in command.params):
+            yield path
+
+    found = list(walk(typer.main.get_command(app), []))
+    tested = [arguments for arguments in DECISIONS.values() if "--approve" in arguments]
+    assert len(found) == len(tested)
+    assert all(any(arguments[: len(path)] == path for arguments in tested) for path in found)
+
+
+def test_the_book_setting_does_not_start_the_mcp_server(cli_book, monkeypatch):
+    pytest.importorskip("mcp")
+    monkeypatch.delenv("WEALTHBRAID_ACTOR", raising=False)
+    _set_default_actor(cli_book, '"agent:setting"')
+    assert wb(cli_book, "mcp").exit_code == 6
+
+
+@pytest.mark.parametrize("value", ['"alice"', '"system:policy"', '""', "5"])
+def test_a_wrong_default_actor_is_a_usage_error(cli_book, value):
+    _set_default_actor(cli_book, value)
+    result = wb(cli_book, "status", "--json")
+    assert result.exit_code == 2
+    assert "user.actor" in error_of(result)["message"]
+
+
+# -- rejected documents and the version ---------------------------------------------------
+
+
+def test_a_rejection_names_the_document_that_it_left(cli_book, tmp_path):
+    settings = cli_book / "wealthbraid.toml"
+    settings.write_text(settings.read_text().replace("sensitive = true", "sensitive = false"))
+    document = tmp_path / "document.txt"
+    document.write_text("synthetic")
+    assert wb(cli_book, *AGENT, "evidence", "add", str(document)).exit_code == 7
+    (pending,) = json.loads(wb(cli_book, "ops", "list", "--json").stdout)
+    (path,) = [str(path) for path in (cli_book / "evidence").rglob("*") if path.is_file()]
+    rejected = wb(cli_book, *HUMAN, "ops", "reject", pending["id"])
+    assert "rejected by human:alice" in rejected.stdout
+    assert path in rejected.stdout
+    assert wb(cli_book, "verify").exit_code == 0
+
+
+def test_reject_obsolete_names_the_documents_that_it_left(cli_book):
+    """A proposal brings a document and voids an entry that was voided in the meantime."""
+    from wealthbraid.book.book import Book
+
+    entry = json.loads(wb(cli_book, *HUMAN, "add", *ENTRY, "--approve", "--json").stdout)["results"][0]
+    digest = Book(cli_book).store.put_evidence(b"synthetic")
+    data = {"sha256": digest, "filename": "a.txt", "media_type": "text/plain", "size": 9}
+    void = {"kind": "correction", "data": {"target": entry, "reason": "r"}}
+    late = {**PROPOSAL, "changes": [void, {"kind": "evidence", "data": data}]}
+    assert wb(cli_book, *AGENT, "propose", "-", stdin=json.dumps(late)).exit_code == 0
+    assert wb(cli_book, *HUMAN, "void", entry, "--reason", "r", "--approve").exit_code == 0
+    result = json.loads(wb(cli_book, *HUMAN, "ops", "reject-obsolete", "--json").stdout)
+    assert len(result["rejected"]) == 1
+    assert result["leftover_files"] == [str(Book(cli_book).store.evidence_path(digest))]
+
+
+def test_version_works_outside_a_book(tmp_path, monkeypatch):
+    from importlib.metadata import version
+
+    monkeypatch.chdir(tmp_path)
+    for name in ("WEALTHBRAID_BOOK", "WEALTHBRAID_JSON"):
+        monkeypatch.delenv(name, raising=False)
+    result = runner.invoke(app, ["--version"])
+    assert (result.exit_code, result.stdout) == (0, version("wealthbraid") + "\n")
+    in_json = [(["--version"], {"WEALTHBRAID_JSON": "1"}), (["--version", "--json"], {}), (["--json", "--version"], {})]
+    for arguments, env in in_json:
+        result = runner.invoke(app, arguments, env=env)
+        assert (result.exit_code, json.loads(result.stdout)) == (0, {"version": version("wealthbraid")})
+
+
+def test_json_may_come_before_the_command(cli_book):
+    assert json.loads(wb(cli_book, "--json", "ops", "list").stdout) == []
+    assert error_of(wb(cli_book, "--json", "ops", "show", "opr_none"))["code"] == "not_found"
+    # The next command in the same process does not inherit it.
+    assert wb(cli_book, "ops", "list").stdout == "no operations\n"
+
+
 # -- error shapes -----------------------------------------------------------------------
 
 

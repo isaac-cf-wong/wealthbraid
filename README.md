@@ -24,10 +24,10 @@ can be traced back to the evidence, the reasoning, and the decision behind it.
   the actor, inputs, evidence, reasoning summary, confidence, proposed records,
   approval status, and resulting record ids.
 - **Humans approve sensitive changes.** Only a `human:` actor can approve, and
-  every command that writes must name its actor explicitly. Only evidence and
-  notes, which neither change balances nor decide what enters the book, may be
-  applied automatically by policy. Imported statement lines wait for approval.
-  Approval re-checks the proposal against the book as it is at that moment.
+  every approval must name its actor explicitly. Only evidence and notes, which
+  neither change balances nor decide what enters the book, may be applied
+  automatically by policy. Imported statement lines wait for approval. Approval
+  re-checks the proposal against the book as it is at that moment.
 - **Private by design.** No telemetry and no network calls. wealthbraid never
   calls a model provider itself. The web UI serves only loopback clients and
   loads no external assets.
@@ -70,7 +70,7 @@ for the choice between the two and for the setup of each.
 wealthbraid init ~/finances --name "Household" --currency EUR --user alice
 cd ~/finances && git init        # optional; the log only ever grows
 
-# You set up accounts. Every write names its actor; --actor and --book go before the command.
+# You set up accounts. Every write needs an actor; --actor and --book go before the command.
 wealthbraid --actor human:alice open Assets:Bank:Checking Income:Salary Expenses:Groceries --date 2026-01-01 --approve
 
 # An agent imports and categorizes

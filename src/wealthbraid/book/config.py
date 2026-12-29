@@ -15,9 +15,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from wealthbraid import _core
 from wealthbraid.engine.errors import EngineError
 from wealthbraid.engine.money import Commodity
-from wealthbraid.errors import NotFoundError, UsageError
+from wealthbraid.errors import NotFoundError, PolicyError, UsageError
 
 CONFIG_NAME = "wealthbraid.toml"
 BOOK_ENV = "WEALTHBRAID_BOOK"
@@ -125,6 +126,7 @@ class BookConfig:
         name: A human-friendly book name.
         currency: The reporting commodity.
         user: The local human's name; approvals from the web UI are recorded as ``human:<user>``.
+        actor: Who adds and proposes when a command names nobody; never who decides.
         auto_apply: Whether operations with only non-sensitive changes are applied without review.
         rules: Ordered categorization rules.
         profiles: Import profiles by name.
@@ -135,6 +137,7 @@ class BookConfig:
     name: str = "wealthbraid book"
     currency: str = "EUR"
     user: str = "owner"
+    actor: str | None = None
     auto_apply: bool = True
     rules: tuple[CategorizeRule, ...] = ()
     profiles: dict[str, ImportProfile] = field(default_factory=dict)
@@ -205,10 +208,24 @@ def load_config(root: Path) -> BookConfig:
         name=str(book.get("name", "wealthbraid book")),
         currency=currency,
         user=user,
+        actor=_default_actor(raw, path),
         auto_apply=bool(raw.get("policy", {}).get("auto_apply_non_sensitive", True)),
         rules=rules,
         profiles=profiles,
     )
+
+
+def _default_actor(raw: dict[str, Any], path: Path) -> str | None:
+    actor = raw.get("user", {}).get("actor")
+    if actor is None:
+        return None
+    if not isinstance(actor, str):
+        raise UsageError(f"{path}: user.actor must be text")
+    try:
+        _core.check_actor(actor)
+    except PolicyError as exc:
+        raise UsageError(f"{path}: user.actor: {exc}") from exc
+    return actor
 
 
 def _check_commodity(code: str, path: Path) -> None:
@@ -263,6 +280,10 @@ currency = {currency}   # reporting currency for net worth and scenarios
 
 [user]
 name = {user}   # approvals from the web UI are recorded as human:<name>
+# Who adds and proposes when a command names nobody. Approving and rejecting
+# always need --actor or WEALTHBRAID_ACTOR. Leave this out if agents that might
+# forget to name themselves write to this book: they would be recorded as you.
+# actor = "human:<name>"
 
 [policy]
 # Operations that only add evidence or notes neither change balances nor decide

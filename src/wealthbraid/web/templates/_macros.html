@@ -24,3 +24,5 @@
 {%- endmacro %}
 
 {% macro record_link(id) -%}<a class="mono" href="/trace/{{ id }}">{{ id }}</a>{%- endmacro %}
+
+{% macro leftover(files) %}{% if files %}<div class="small muted">Still on disk, and not needed by the book; delete if you want no copy:{% for file in files %} <code>{{ file }}</code>{% if not loop.last %},{% endif %}{% endfor %}</div>{% endif %}{% endmacro %}

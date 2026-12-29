@@ -358,3 +358,56 @@ def test_verify_counts_records_before_a_torn_tail(funded_book):
     report = verify_book(funded_book)
     assert report.records == count
     assert "truncated" in report.problems[0].message
+
+
+def _propose_documents(book, *names):
+    """Propose documents, whose files a proposal stores before anyone decides."""
+    changes = [
+        {
+            "kind": "evidence",
+            "data": {
+                "sha256": book.store.put_evidence(name.encode()),
+                "filename": name,
+                "media_type": "text/plain",
+                "size": len(name),
+            },
+        }
+        for name in names
+    ]
+    account = {"kind": "account.open", "data": {"account": f"Assets:{names[0].title()}", "date": "2026-01-01"}}
+    return book.propose(
+        actor=AGENT, tool="t", summary="s", changes=[*changes, account], reasoning="r", confidence=0.5
+    ).id
+
+
+@pytest.mark.parametrize("verdict", [None, "approve", "reject"])
+def test_the_file_of_a_proposed_document_is_accepted_whatever_is_decided(funded_book, verdict):
+    operation = _propose_documents(funded_book, "one")
+    if verdict:
+        funded_book.decide(operation, actor=HUMAN, verdict=verdict)
+    assert verify_book(funded_book).ok
+    path = funded_book.store.evidence_path(funded_book.store.put_evidence(b"one"))
+    leftover = funded_book.leftover_documents([funded_book.state().operations[operation]])
+    assert leftover == ([path] if verdict == "reject" else [])
+    if leftover:
+        path.chmod(0o600)  # Windows does not delete a read-only file.
+        path.unlink()
+        assert verify_book(funded_book).ok
+        assert funded_book.leftover_documents([funded_book.state().operations[operation]]) == []
+
+
+def test_a_rejection_only_leaves_what_nothing_else_needs(funded_book):
+    funded_book.add_evidence(b"recorded", filename="recorded", actor=AGENT)
+    rejected = _propose_documents(funded_book, "alone", "recorded", "shared")
+    other = _propose_documents(funded_book, "shared")
+    funded_book.decide(rejected, actor=HUMAN, verdict="reject")
+    alone, shared = (
+        funded_book.store.evidence_path(funded_book.store.put_evidence(name)) for name in (b"alone", b"shared")
+    )
+
+    def leftover():
+        return funded_book.leftover_documents([funded_book.state().operations[rejected]])
+
+    assert leftover() == [alone]
+    funded_book.decide(other, actor=HUMAN, verdict="reject")
+    assert leftover() == sorted([alone, shared])

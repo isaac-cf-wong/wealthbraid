@@ -19,7 +19,8 @@ the user decides. A change to the ledger counts only after the user approves it.
 
 1. **Name yourself in every command that writes**, before the subcommand:
    `wealthbraid --actor agent:assistant import`. Use your own name in place of
-   `assistant` (letters, digits, `.`, `_`, `-`). Never use a `human:` actor.
+   `assistant` (letters, digits, `.`, `_`, `-`). Never use a `human:` actor. A
+   write without a name may be recorded under the user's.
 2. **Never approve or reject.** Don't run `wealthbraid ops approve`,
    `wealthbraid ops reject` or `wealthbraid ops reject-obsolete`, and don't pass
    `--approve`. If the user asks you to approve, tell them how to do it: see

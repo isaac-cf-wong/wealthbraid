@@ -58,8 +58,9 @@
     </form>
   {% elif op.decision %}
     <div class="decide small muted">
-      {{ op.decision.data.verdict }}d by {{ m.actor_badge(op.decision.actor) }} at {{ op.decision.recorded_at }}{% if op.decision.data.note %} — “{{ op.decision.data.note }}”{% endif %}
+      {{ "approved" if op.decision.data.verdict == "approve" else "rejected" }} by {{ m.actor_badge(op.decision.actor) }} at {{ op.decision.recorded_at }}{% if op.decision.data.note %} — “{{ op.decision.data.note }}”{% endif %}
       {% if op.results %}· results: {% for r in op.results %}{{ m.record_link(r) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
     </div>
+    {{ m.leftover(op.leftover_files) }}
   {% endif %}
 </article>
