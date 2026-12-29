@@ -116,11 +116,11 @@ What the server does not do:
 ## Rules of engagement
 
 1. **Identify yourself.** Pass `--actor agent:<name>` (before the command) or
-   set `WEALTHBRAID_ACTOR=agent:<name>`. Every command that writes without an
-   actor is refused with exit 6, whether or not a terminal is attached. If the
-   book's settings name a default actor, a command without one is recorded under
-   that name instead, which is usually the user's, so don't rely on it. A
-   malformed actor is refused by every command.
+   set `WEALTHBRAID_ACTOR=agent:<name>`. A command that writes without an actor
+   is refused with exit 6, whether or not a terminal is attached, unless the
+   book's settings name a default actor. It is then recorded under that name,
+   which is usually the user's, so don't rely on it. A malformed actor is
+   refused by every command.
 2. **Propose, don't decide.** Agents can't approve or reject (exit 6). Balances
    change only after a human approves.
 3. **Explain yourself.** Every proposal needs a reasoning summary and a

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as m %}
 {% block title %}Review{% endblock %}
 {% block content %}
 <h1>Review</h1>
@@ -14,6 +15,7 @@
 </div>
 {% endif %}
 
+{% if leftover_files %}<div class="card">{{ m.leftover(leftover_files) }}</div>{% endif %}
 {% if bulk_error %}<div class="error-box" role="alert">{{ bulk_error }}</div>{% endif %}
 
 {% if approvable|length > 1 %}

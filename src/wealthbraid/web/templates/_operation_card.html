@@ -61,6 +61,6 @@
       {{ "approved" if op.decision.data.verdict == "approve" else "rejected" }} by {{ m.actor_badge(op.decision.actor) }} at {{ op.decision.recorded_at }}{% if op.decision.data.note %} — “{{ op.decision.data.note }}”{% endif %}
       {% if op.results %}· results: {% for r in op.results %}{{ m.record_link(r) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
     </div>
-    {% if op.leftover_files %}<div class="small muted">Still on disk, and not needed by the book; delete if you want no copy:{% for file in op.leftover_files %} <code>{{ file }}</code>{% if not loop.last %},{% endif %}{% endfor %}</div>{% endif %}
+    {{ m.leftover(op.leftover_files) }}
   {% endif %}
 </article>

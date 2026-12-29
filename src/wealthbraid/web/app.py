@@ -41,6 +41,7 @@ import logging
 import mimetypes
 import secrets
 import signal
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
@@ -442,15 +443,24 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
             },
         )
 
-    def review_page(request: Request, *, error: str | None = None, status_code: int = 200) -> HTML:
+    def review_page(
+        request: Request, *, error: str | None = None, leftover: Sequence[Path] = (), status_code: int = 200
+    ) -> HTML:
         state = book.state()
         queue = review_queue(state)
-        pending = [card(state, state.operations[row["id"]]) for row in queue["pending_operations"]]
+        pending = [operation_view(state, state.operations[row["id"]]) for row in queue["pending_operations"]]
         approvable = [op["id"] for op in pending if not op["obsolete"]]
         return render(
             request,
             "review.html",
-            {"state": state, "queue": queue, "pending": pending, "approvable": approvable, "bulk_error": error},
+            {
+                "state": state,
+                "queue": queue,
+                "pending": pending,
+                "approvable": approvable,
+                "bulk_error": error,
+                "leftover_files": [str(path) for path in leftover],
+            },
             status_code=status_code,
         )
 
@@ -468,7 +478,7 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
         return render(
             request,
             "operations.html",
-            {"state": state, "operations": [card(state, op) for op in ops], "status": status},
+            {"state": state, "operations": [operation_view(state, op) for op in ops], "status": status},
         )
 
     @app.get("/operations/{operation_id}")
@@ -503,8 +513,11 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
 
     @app.post("/review/reject-obsolete")
     def reject_obsolete(request: Request) -> Any:
-        book.reject_obsolete(actor=actor)
-        return Redirect("/review", status_code=303)
+        rejected = book.reject_obsolete(actor=actor)
+        state = book.state()
+        leftover = book.leftover_documents([state.operations[operation_id] for operation_id in rejected], state)
+        # A redirect would lose which files these rejections left on disk.
+        return review_page(request, leftover=leftover) if leftover else Redirect("/review", status_code=303)
 
     @app.post("/review/approve-all")
     def approve_all(request: Request) -> Any:
