@@ -142,7 +142,7 @@ def test_the_loop_works_as_written(tmp_path, monkeypatch):
     root = tmp_path / "book"
     monkeypatch.setenv("WEALTHBRAID_BOOK", str(root))
     assert runner.invoke(app, ["init", str(root), "--user", "alice"]).exit_code == 0
-    accounts = ["Assets:Bank:Checking", "Income:Salary", "Expenses:Groceries"]
+    accounts = ["Income:Salary", "Expenses:Groceries"]
     opened = runner.invoke(app, ["--actor", HUMAN, "open", *accounts, "--date", "2026-01-01", "--approve"])
     assert opened.exit_code == 0, opened.output
     (work / "statement.csv").write_text(

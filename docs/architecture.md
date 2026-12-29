@@ -248,6 +248,11 @@ wealthbraid runs for one person on a machine they trust.
   log and the anchor together is caught only by an external copy, so keep the
   book in git and review the diffs. The log only grows, so those diffs are easy
   to read.
+- The MCP server (`wealthbraid mcp`) takes the book, the agent's name and the
+  folders with readable files when it starts, and no call can change them. It
+  has no tool that approves or rejects, refuses a `human:` actor, and speaks
+  over stdin and stdout only. This limits an agent that has no other access to
+  the machine; it does not limit one that also has a shell.
 - The web UI has **no authentication**, so it only runs on loopback.
   `wealthbraid serve` binds `127.0.0.1` only. The app refuses requests from
   non-loopback client addresses and requires an exact `Host` of

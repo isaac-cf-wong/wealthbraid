@@ -10,11 +10,10 @@ import typer
 from wealthbraid.book.book import Book
 from wealthbraid.book.config import init_book
 from wealthbraid.book.schema import json_schema
-from wealthbraid.book.verify import verify_book
 from wealthbraid.cli.common import AtOption, JsonOption, emit, handle_errors, open_book, read_state, table
 from wealthbraid.errors import IntegrityError, NotFoundError, PolicyError, UsageError
 from wealthbraid.services.explain import trace
-from wealthbraid.services.review import review_queue
+from wealthbraid.services.views import status_view, verify_view
 from wealthbraid.store.records import RecordKind
 
 
@@ -49,20 +48,7 @@ def status_command(at: AtOption = None, as_json: JsonOption = False) -> None:
     """Summarise the book: records, accounts, entries, and what needs review."""
     book = open_book()
     state = read_state(at, book)
-    queue = review_queue(state)
-    data = {
-        "book": str(book.root),
-        "name": book.config.name,
-        "currency": book.config.currency,
-        "head": state.head.id if state.head else None,
-        "records": len(state.records),
-        "accounts": len(state.accounts),
-        "entries": len(state.entries),
-        "evidence": len(state.evidence),
-        "statement_lines": len(state.lines),
-        "integrity_issues": len(state.integrity_issues),
-        "needs_review": queue["counts"],
-    }
+    data = status_view(book, state)
 
     def text(d: dict[str, Any]) -> str:
         review = d["needs_review"]
@@ -88,14 +74,7 @@ def status_command(at: AtOption = None, as_json: JsonOption = False) -> None:
 @handle_errors
 def verify_command(as_json: JsonOption = False) -> None:
     """Rebuild the book from its files and check ids, the hash chain, evidence, and invariants."""
-    book = open_book()
-    report = verify_book(book)
-    data = {
-        "ok": report.ok,
-        "records": report.records,
-        "head": report.head,
-        "problems": [{"check": p.check, "record": p.record, "message": p.message} for p in report.problems],
-    }
+    data = verify_view(open_book())
 
     def text(d: dict[str, Any]) -> str:
         if d["ok"]:
@@ -105,7 +84,7 @@ def verify_command(as_json: JsonOption = False) -> None:
         return "\n".join(lines)
 
     emit(data, as_json, text)
-    if not report.ok:
+    if not data["ok"]:
         raise typer.Exit(IntegrityError.exit_code)
 
 

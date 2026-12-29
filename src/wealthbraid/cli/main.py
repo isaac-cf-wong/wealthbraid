@@ -17,6 +17,7 @@ from wealthbraid.cli import (
     commands_analysis,
     commands_book,
     commands_ledger,
+    commands_mcp,
     commands_ops,
     commands_skill,
     commands_statements,
@@ -59,6 +60,7 @@ commands_statements.register(app)
 commands_ops.register(app)
 commands_analysis.register(app)
 commands_skill.register(app)
+commands_mcp.register(app)
 
 
 _GLOBAL_OPTIONS = {"--actor", "--book", "-b"}

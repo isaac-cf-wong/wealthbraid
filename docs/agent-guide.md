@@ -6,6 +6,23 @@ description: How AI agents use the wealthbraid CLI safely.
 wealthbraid is built so that an AI agent can do the analysis and a human keeps
 control of the ledger. This page is the contract an agent can rely on.
 
+## Skill or MCP server
+
+There are two ways to connect an agent. Choose one; an agent that has both sees
+every action twice.
+
+|                  | Skill                                   | MCP server                                              |
+| ---------------- | --------------------------------------- | ------------------------------------------------------- |
+| What it is       | A text that teaches the command line    | A program that offers a fixed set of tools              |
+| Your agent needs | A shell                                 | Support for MCP servers over stdio                      |
+| Installation     | Included in wealthbraid                 | The extra `wealthbraid[mcp]`                            |
+| Approving        | The agent is told not to, but could try | There is no tool for it, and the agent's name is fixed  |
+| Files it reads   | Whatever its shell can read             | Those in the folders that you name                      |
+| Coverage         | Every command, including projections    | Reports, explanations and proposals, but no projections |
+
+The skill suits a coding agent that works in a terminal anyway. The MCP server
+suits a chat program, or an agent that should touch nothing but the book.
+
 ## Install the skill
 
 A [skill](https://agentskills.io) is a file that an agent loads when a task
@@ -34,6 +51,67 @@ wealthbraid skill install claude codex
 The skill gives an agent no rights, and takes none away. An agent with a shell
 can still claim to be you; see the
 [security model](architecture.md#security-model).
+
+## Set up the MCP server
+
+Install wealthbraid with the extra, for example with
+`uv tool install "wealthbraid[mcp]"` or `pip install "wealthbraid[mcp]"`. Then
+add the server to the settings of your agent's program. Many programs use this
+form; see its documentation for where it belongs:
+
+```json
+{
+    "mcpServers": {
+        "wealthbraid": {
+            "command": "wealthbraid",
+            "args": [
+                "--book",
+                "/path/to/finances",
+                "--actor",
+                "agent:assistant",
+                "mcp",
+                "--files",
+                "/path/to/statements"
+            ]
+        }
+    }
+}
+```
+
+- **Paths:** write them in full. `~` is not expanded here. If the program can't
+  find `wealthbraid`, use its full path as the `command`;
+  `command -v wealthbraid` prints it (`where wealthbraid` on Windows).
+- **`--actor agent:<name>`** is the name under which every proposal is recorded.
+  A call can't change it, and the server doesn't start for a `human:` actor.
+- **`--files DIR`** names a folder whose files the agent may read, import, or
+  store as evidence, with everything below it. Repeat it for more folders.
+  Without it, the agent can read no file. A path or link that leads out of the
+  folders is refused. Name a folder that only you can write to and that holds
+  only statements and receipts, since the agent can also store other files that
+  it finds there in the book.
+- **Another book:** add a second server with its own name and `--book`.
+- **Update:** upgrade wealthbraid and restart the agent's program.
+- **Remove:** delete the entry from the settings.
+
+The tools that read are `status`, `accounts`, `entries`, `lines`, `evidence`,
+`review`, `operation`, `report_balances`, `report_income`, `report_cashflow`,
+`report_networth`, `explain_change`, `trace`, `schema`, `verify` and
+`preview_file`, which shows the first lines of a statement. The tools that
+propose are `import_csv`, `add_evidence`, `categorize`, `reconcile`, `add_note`
+and `propose`. Apart from `preview_file`, each answers with the JSON of the
+matching command. A refused request gives the same error object as there; only
+an unexpected failure gives plain text. Approve in the web UI or with
+`wealthbraid ops approve`, as always.
+
+What the server does not do:
+
+- It can't hold back an agent that **also has a shell** on the same machine.
+  Such an agent can use the command line, and claim to be you there; see the
+  [security model](architecture.md#security-model).
+- It doesn't keep the book from the agent's provider. What a tool returns goes
+  to the model that your agent uses, as it does with the skill.
+- It speaks over stdin and stdout only. It opens no port and can't be reached
+  from another machine.
 
 ## Rules of engagement
 

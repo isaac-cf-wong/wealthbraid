@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import subprocess
 import sys
 
@@ -33,6 +34,15 @@ def test_skill_is_packaged() -> None:
     assert result.stdout.startswith("---\nname: wealthbraid\n")
 
 
+def test_mcp_extra_is_optional() -> None:
+    """Test that the command line works without the MCP extra and names it when it is needed."""
+    if importlib.util.find_spec("mcp"):
+        return
+    result = subprocess.run(["wealthbraid", "mcp"], capture_output=True, text=True, check=False)  # noqa: S607
+    assert result.returncode == 2
+    assert "wealthbraid[mcp]" in result.stderr
+
+
 if __name__ == "__main__":
     test_basic_import()
     print("Smoke test passed: Package is importable.")
@@ -42,3 +52,6 @@ if __name__ == "__main__":
 
     test_skill_is_packaged()
     print("Smoke test passed: The skill is in the package.")
+
+    test_mcp_extra_is_optional()
+    print("Smoke test passed: The MCP extra is optional.")
