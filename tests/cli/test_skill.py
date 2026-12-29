@@ -344,3 +344,12 @@ def test_an_unchanged_copy_is_not_written_again(home):
     os.utime(path, (1, 1))
     assert installed("claude") == [(path, "unchanged")]
     assert Path(path).stat().st_mtime == 1
+
+
+def test_two_agents_whose_folders_are_one_get_one_file(home):
+    """One skills folder can be a link to the other, to keep one copy for all agents."""
+    (home / ".claude" / "skills").mkdir(parents=True)
+    _link(home / ".agents" / "skills", home / ".claude" / "skills", directory=True)
+    path = str(home / ".claude" / "skills" / "wealthbraid" / "SKILL.md")
+    assert installed("claude", "codex") == [(path, "created")]
+    assert installed("claude", "--dir", str(home / ".agents" / "skills")) == [(path, "unchanged")]

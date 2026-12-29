@@ -116,11 +116,16 @@ def skill_install_command(
     if directory is not None:
         folders.append(directory.expanduser().absolute())
 
+    # Several agents can share a folder, also through a link from one to the other.
+    paths: dict[Path, Path] = {}
+    for folder in folders:
+        paths.setdefault((folder / SKILL_NAME).resolve(), folder / SKILL_NAME / "SKILL.md")
+
     content = _stamped(skill_text())
     installed = []
-    # Several agents can share a folder. Every file is checked before the first one is written.
+    # Every file is checked before the first one is written.
     # This command never makes a link in place of the file, so one that is there counts as foreign.
-    for path in dict.fromkeys(folder / SKILL_NAME / "SKILL.md" for folder in folders):
+    for path in paths.values():
         status = "created"
         if path.is_symlink() or path.exists():
             existing = None if path.is_symlink() else path.read_bytes()
