@@ -236,7 +236,7 @@ def test_review_marks_obsolete_and_reject_obsolete_clears_them(cli_book):
 
     assert wb(cli_book, *AGENT, "ops", "reject-obsolete", "--json").exit_code != 0
     rejected = ok_json(wb(cli_book, *HUMAN, "ops", "reject-obsolete", "--json"))
-    assert rejected == {"rejected": [second["id"]]}
+    assert rejected == {"rejected": [second["id"]], "leftover_files": []}
     assert ok_json(wb(cli_book, "review", "--json"))["counts"]["pending_operations"] == 0
 
 

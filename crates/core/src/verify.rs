@@ -4,13 +4,11 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
 use crate::chain::{self, Check};
 use crate::message::Message;
 use crate::record::{Kind, Record};
 use crate::state::{State, Status};
-use crate::store::{Error, Store, at, is_dir, is_file};
+use crate::store::{Error, Store, at, digest_of, is_dir, is_file};
 
 /// Something that is wrong with a book.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,9 +163,8 @@ fn verify_evidence(store: &Store, state: &State, report: &mut Report) -> Result<
             report.add("evidence", Some(id), message);
         }
     }
-    // Documents of proposals that nobody has decided on are stored already.
+    // A proposal stores its documents at once, and rejecting it deletes nothing.
     let proposed: HashSet<&str> = (state.operations.values())
-        .filter(|operation| operation.status() == Status::Pending)
         .flat_map(|operation| &operation.changes)
         .filter(|change| change.kind == Kind::Evidence)
         .filter_map(|change| change.data.get("sha256")?.as_text())
@@ -184,16 +181,6 @@ fn verify_evidence(store: &Store, state: &State, report: &mut Report) -> Result<
         }
     }
     Ok(())
-}
-
-fn digest_of(path: &Path) -> Result<String, Error> {
-    use std::fmt::Write as _;
-    let digest = Sha256::digest(fs::read(path).map_err(at(path))?);
-    Ok(digest.iter().fold(String::new(), |mut text, byte| {
-        // Writing to a String cannot fail.
-        let _ = write!(text, "{byte:02x}");
-        text
-    }))
 }
 
 /// Lists the files under a folder, also those behind links, and enters each real folder once.

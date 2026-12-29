@@ -325,6 +325,10 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
     csrf_token = secrets.token_urlsafe(32)
     actor = book.config.human_actor
 
+    def card(state: BookState, operation: OperationState) -> dict[str, Any]:
+        leftover = book.leftover_documents([operation], state)
+        return {**operation_view(state, operation), "leftover_files": [str(path) for path in leftover]}
+
     def render(request: Request, name: str, context: dict[str, Any], status_code: int = 200) -> HTML:
         state = context.get("state")
         counts = review_queue(state)["counts"] if isinstance(state, BookState) else None
@@ -441,7 +445,7 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
     def review_page(request: Request, *, error: str | None = None, status_code: int = 200) -> HTML:
         state = book.state()
         queue = review_queue(state)
-        pending = [operation_view(state, state.operations[row["id"]]) for row in queue["pending_operations"]]
+        pending = [card(state, state.operations[row["id"]]) for row in queue["pending_operations"]]
         approvable = [op["id"] for op in pending if not op["obsolete"]]
         return render(
             request,
@@ -464,7 +468,7 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
         return render(
             request,
             "operations.html",
-            {"state": state, "operations": [operation_view(state, op) for op in ops], "status": status},
+            {"state": state, "operations": [card(state, op) for op in ops], "status": status},
         )
 
     @app.get("/operations/{operation_id}")
@@ -473,7 +477,7 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
         operation = state.operations.get(request.params["operation_id"])
         if operation is None:
             raise HTTPException(404, "operation not found")
-        return render(request, "operation.html", {"state": state, "op": operation_view(state, operation)})
+        return render(request, "operation.html", {"state": state, "op": card(state, operation)})
 
     @app.post("/operations/{operation_id}/decide")
     def decide(request: Request) -> Any:
@@ -492,7 +496,7 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
             return render(
                 request,
                 "_operation_card.html",
-                {"state": state, "op": operation_view(state, operation), "error": error},
+                {"state": state, "op": card(state, operation), "error": error},
             )
         # Redirect to the id stored in the book, never to the raw path parameter.
         return Redirect(f"/operations/{operation.id}", status_code=303)

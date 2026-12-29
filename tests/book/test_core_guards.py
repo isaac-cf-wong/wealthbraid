@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shutil
+import subprocess
+import sys
 
 import pytest
 from parity_state import Clock, start
@@ -117,3 +120,47 @@ def test_a_link_that_leads_nowhere_is_ignored(book, tmp_path, place):
     for target in (tmp_path / "nothing", book.root / place):
         _link(book, place, target)
         assert verify_book(book).ok
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a system that follows at most 40 links")
+@pytest.mark.parametrize("place", ["evidence/link", "evidence", "records/HEAD", "records/2026/link.jsonl"])
+def test_a_chain_of_links_that_is_too_long_does_not_pass_as_checked(book, tmp_path, place):
+    target = tmp_path / "file"
+    target.write_text("x")
+    for number in range(44):
+        link = tmp_path / f"link{number}"
+        link.symlink_to(target)
+        target = link
+    _link(book, place, target)
+    with pytest.raises(OSError, match=re.escape(str(book.root / place))) as error:
+        verify_book(book)
+    assert error.value.errno == errno.ELOOP
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a system on which anyone may make links")
+def test_a_loop_of_several_links_is_ignored(book, tmp_path):
+    """The loop is found also behind a link that is not part of it, and through relative links."""
+    (tmp_path / "a").symlink_to("b")
+    (tmp_path / "b").symlink_to(tmp_path / "a")
+    _link(book, "evidence/link", tmp_path / "a")
+    assert verify_book(book).ok
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a limit on the memory of a process")
+def test_a_document_is_not_read_whole(book):
+    """A process that may use 64 MiB more than it has checks a document of 512 MiB."""
+    with (book.root / "evidence" / "large").open("wb") as file:
+        file.truncate(512 << 20)
+    script = """
+import resource, sys
+from wealthbraid.book.book import Book
+from wealthbraid.book.verify import verify_book
+
+book = Book(sys.argv[1])
+used = int(open("/proc/self/statm").read().split()[0]) * resource.getpagesize()
+resource.setrlimit(resource.RLIMIT_AS, (used + (64 << 20),) * 2)
+print([problem.message for problem in verify_book(book).problems])
+"""
+    command = [sys.executable, "-c", script, book.root]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603 - our own script
+    assert result.stdout == "['file without an evidence record: evidence/large']\n", result.stderr

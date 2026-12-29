@@ -57,12 +57,17 @@ evidence/sha256/ab/abcdef…        original documents, read-only, named by SHA-
 
 `records/` and `evidence/` belong to the book. `wealthbraid verify` fails when
 `records/` holds an unexpected file, or when a file anywhere under `evidence/`
-has bytes that neither an evidence record nor a pending proposal names. Record
-such a document with `wealthbraid evidence add`, then move the loose file out of
-`evidence/`. Links to folders are followed in `evidence/`. In `records/`, only
-the folder of a year may be such a link; what is behind any other is not looked
-at. Apart from that, a book never passes when `verify` may not look at a file or
-link in either folder. Files elsewhere in the book's directory are ignored.
+has bytes that neither an evidence record nor a proposal names. A proposal
+stores its documents before anyone decides on it, and rejecting it deletes
+nothing: the rejection names the files that the book no longer needs, and you
+may delete them. Record an unnamed document with `wealthbraid evidence add`,
+then move the loose file out of `evidence/`. Links to folders are followed in
+`evidence/`. In `records/`, only the folder of a year may be such a link; what
+is behind any other is not looked at. Apart from that, a book never passes when
+`verify` may not look at a file or link in either folder, or when the system
+can't follow a link, for example because the chain of links is too long. A link
+that leads nowhere or back to itself is ignored. Files elsewhere in the book's
+directory are ignored.
 
 A record:
 
@@ -239,15 +244,17 @@ side and never netted.
 wealthbraid runs for one person on a machine they trust.
 
 - The approval rule protects against **mistakes and overreach by agents that
-  identify themselves honestly**. An identity is never inferred: every write
-  must name its actor, and a terminal being attached proves nothing. A local
-  process with shell access can still claim `--actor human:…` or edit files.
-  wealthbraid doesn't prevent that; it makes it **detectable**. Every decision
-  names its actor, edits to past records break the hash chain, and removing
-  records from the end breaks the head anchor. Someone who rewrites the whole
-  log and the anchor together is caught only by an external copy, so keep the
-  book in git and review the diffs. The log only grows, so those diffs are easy
-  to read.
+  identify themselves honestly**. An identity is never inferred: a terminal
+  being attached proves nothing. Every write takes its actor from `--actor`,
+  `WEALTHBRAID_ACTOR` or `actor` under `[user]` in the book's settings, in this
+  order. A decision never uses that setting, so an agent that forgets its name
+  can propose under yours but can't approve. A local process with shell access
+  can still claim `--actor human:…` or edit files. wealthbraid doesn't prevent
+  that; it makes it **detectable**. Every decision names its actor, edits to
+  past records break the hash chain, and removing records from the end breaks
+  the head anchor. Someone who rewrites the whole log and the anchor together is
+  caught only by an external copy, so keep the book in git and review the diffs.
+  The log only grows, so those diffs are easy to read.
 - The MCP server (`wealthbraid mcp`) takes the book, the agent's name and the
   folders with readable files when it starts, and no call can change them. It
   has no tool that approves or rejects, refuses a `human:` actor, and speaks

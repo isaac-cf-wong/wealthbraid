@@ -11,6 +11,7 @@
 //! anchor shows when records were deleted from the end of the log, which the chain of identifiers
 //! cannot. Nothing here changes or deletes a record or a document.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, ErrorKind, Write as _};
@@ -307,7 +308,7 @@ impl Store {
         let digest = sha256(content);
         let path = self.evidence_path(&digest);
         if path.exists() {
-            if sha256(&fs::read(&path).map_err(at(&path))?) != digest {
+            if digest_of(&path)? != digest {
                 return Err(Error::Integrity(format!(
                     "Evidence blob {digest} is corrupt on disk"
                 )));
@@ -490,12 +491,26 @@ fn target(path: &Path) -> Result<Option<fs::Metadata>> {
             Ok(None)
         }
         Err(error) if error.kind() == ErrorKind::PermissionDenied => Err(at(path)(error)),
-        // A link that leads back to itself has no portable name here.
-        Err(_) if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) => {
-            Ok(None)
-        }
+        // The system may use the same error for a loop and for a chain that is too long for it.
+        Err(_) if leads_back(path) => Ok(None),
         Err(error) => Err(at(path)(error)),
     }
+}
+
+/// Reports whether following a link comes back to a link that was already followed.
+fn leads_back(link: &Path) -> bool {
+    let mut seen = HashSet::new();
+    let mut place = link.to_owned();
+    while let Ok(next) = fs::read_link(&place) {
+        let Some(Ok(folder)) = place.parent().map(Path::canonicalize) else {
+            return false;
+        };
+        place = folder.join(next);
+        if !seen.insert(place.clone()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Reports whether a path leads to a file; a link that leads nowhere does not.
@@ -565,8 +580,34 @@ fn parse_anchor(bytes: &[u8]) -> std::result::Result<Anchor, String> {
 }
 
 fn sha256(content: &[u8]) -> String {
+    hexadecimal(Sha256::digest(content).as_slice())
+}
+
+/// The digest of a file, which is read in pieces because it may not fit in memory.
+pub(crate) fn digest_of(path: &Path) -> Result<String> {
+    struct Hasher(Sha256);
+
+    impl io::Write for Hasher {
+        fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+            self.0.update(piece);
+            Ok(piece.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut hasher = Hasher(Sha256::new());
+    File::open(path)
+        .and_then(|mut file| io::copy(&mut file, &mut hasher))
+        .map_err(at(path))?;
+    Ok(hexadecimal(hasher.0.finalize().as_slice()))
+}
+
+fn hexadecimal(bytes: &[u8]) -> String {
     let mut text = String::new();
-    for byte in Sha256::digest(content) {
+    for byte in bytes {
         // Writing to a String cannot fail.
         let _ = write!(text, "{byte:02x}");
     }

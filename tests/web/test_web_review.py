@@ -234,3 +234,28 @@ def test_categorize_line_from_ui(client, funded_book):
     assert state.unmatched_lines() == []
     matched = state.entries[state.line_matches[line_id]]
     assert state.operations[state.by_id[matched.id].operation].decision.actor == "human:alice"
+
+
+def test_a_rejection_names_the_document_that_it_left(client, funded_book):
+    digest = funded_book.store.put_evidence(b"x")
+    document = {"sha256": digest, "filename": "x.txt", "media_type": "text/plain", "size": 1}
+    account = {"kind": "account.open", "data": {"account": "Assets:New", "date": "2026-01-01"}}
+    operation = funded_book.propose(
+        actor=AGENT,
+        tool="t",
+        summary="s",
+        changes=[{"kind": "evidence", "data": document}, account],
+        reasoning="r",
+        confidence=0.5,
+    )
+    path = str(funded_book.store.evidence_path(digest))
+    page = client.get("/review").text
+    assert path not in page
+    card = client.post(
+        f"/operations/{operation.id}/decide",
+        data={"verdict": "reject", "note": "", "csrf": _token(page)},
+        headers={"origin": BASE, "hx-request": "true"},
+    ).text
+    assert "rejected by" in card
+    for shown in (card, client.get(f"/operations/{operation.id}").text):
+        assert f"<code>{path}</code>" in shown

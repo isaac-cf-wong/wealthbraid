@@ -127,7 +127,7 @@ def open_command(
 ) -> None:
     """Propose opening accounts."""
     book = open_book()
-    actor = resolve_actor(book)
+    actor = resolve_actor(book, deciding=approve)
     opened = parse_date(date, "--date")
     changes = []
     for name in accounts:
@@ -160,7 +160,7 @@ def close_command(
 ) -> None:
     """Propose closing an account."""
     book = open_book()
-    actor = resolve_actor(book)
+    actor = resolve_actor(book, deciding=approve)
     operation = book.propose(
         actor=actor,
         tool="account.close",
@@ -248,7 +248,7 @@ def add_command(
 ) -> None:
     """Propose a new entry."""
     book = open_book()
-    actor = resolve_actor(book)
+    actor = resolve_actor(book, deciding=approve)
     data = _entry_payload(
         date=date,
         postings=posting,
@@ -289,7 +289,7 @@ def correct_command(
 ) -> None:
     """Propose a correction that supersedes an entry (the original stays in the log)."""
     book = open_book()
-    actor = resolve_actor(book)
+    actor = resolve_actor(book, deciding=approve)
     current = _current_entry(book.state(), entry_id)
     replacement = current.data.model_dump(mode="json", exclude_defaults=True)
     if date:
@@ -324,7 +324,7 @@ def void_command(
 ) -> None:
     """Propose voiding an entry (recorded as a correction without replacement)."""
     book = open_book()
-    actor = resolve_actor(book)
+    actor = resolve_actor(book, deciding=approve)
     _current_entry(book.state(), entry_id)
     operation = book.propose(
         actor=actor,
@@ -352,7 +352,7 @@ def price_command(
 ) -> None:
     """Propose a price (exchange rate) record."""
     book = open_book()
-    actor = resolve_actor(book)
+    actor = resolve_actor(book, deciding=approve)
     data: dict[str, Any] = {"date": parse_date(date, "--date").isoformat(), "base": base, "quote": quote, "rate": rate}
     if source:
         data["source"] = source

@@ -7,6 +7,7 @@ an agent proposes changes balances until a human approves it.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -23,6 +24,7 @@ from wealthbraid.cli import (
     commands_statements,
 )
 from wealthbraid.cli.common import JSON_ENV, OPTIONS, fail_message, json_wanted
+from wealthbraid.version import __version__
 
 app = typer.Typer(
     name="wealthbraid",
@@ -36,6 +38,12 @@ app = typer.Typer(
 )
 
 
+def _print_version(wanted: bool) -> None:
+    if wanted:
+        typer.echo(json.dumps({"version": __version__}) if json_wanted(flag=False) else __version__)
+        raise typer.Exit
+
+
 @app.callback()
 def main(
     book: Annotated[
@@ -46,8 +54,14 @@ def main(
     ] = None,
     actor: Annotated[
         str | None,
-        typer.Option("--actor", help="Who is acting: human:<name> or agent:<name> (default: $WEALTHBRAID_ACTOR)."),
+        typer.Option(
+            "--actor",
+            help="Who is acting: human:<name> or agent:<name> (default: $WEALTHBRAID_ACTOR, then the book's setting).",
+        ),
     ] = None,
+    _version: Annotated[
+        bool, typer.Option("--version", callback=_print_version, is_eager=True, help="Print the version and exit.")
+    ] = False,
 ) -> None:
     """Select the book and actor for the command."""
     OPTIONS.book = book
