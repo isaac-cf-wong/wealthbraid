@@ -215,8 +215,8 @@ def _replace(path: Path, content: bytes) -> None:
     if exists:
         path.open("r+b").close()  # Replacing would also work for a file that may not be written.
     draft = path.with_name(f".wealthbraid-{secrets.token_hex(8)}.tmp")
-    mode = 0o600 if exists else 0o666  # The draft of a private document is private from the start.
-    file = open(draft, "xb", opener=lambda name, flags: os.open(name, flags, mode))  # noqa: SIM115
+    # The draft of a private document is private from the start; a new document is a file like any other.
+    file = open(draft, "xb", opener=_open_private if exists else None)  # noqa: SIM115
     try:
         with file:
             file.write(content)
@@ -227,6 +227,11 @@ def _replace(path: Path, content: bytes) -> None:
         draft.replace(path)
     finally:
         draft.unlink(missing_ok=True)
+
+
+def _open_private(name: str, flags: int) -> int:
+    """Open a file that only its owner may use if it is new."""
+    return os.open(name, flags, 0o600)
 
 
 def _cell(text: str) -> str:
