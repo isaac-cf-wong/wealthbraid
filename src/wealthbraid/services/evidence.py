@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
+import shutil
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -50,6 +52,12 @@ def add_folder(book: Book, folder: Path, *, actor: str, source: str, pattern: st
     known = _known(book.state())
     files, documents = [], []
     for path in paths:
+        try:
+            path.name.encode()
+        except UnicodeEncodeError:
+            shown = path.name.encode(errors="backslashreplace").decode()
+            files.append({"file": shown, "status": "refused", "reason": "the name is not valid UTF-8"})
+            continue
         if not names.fullmatch(path.name):
             files.append({"file": path.name, "status": "refused", "reason": f"the name does not match {pattern}"})
             continue
@@ -195,8 +203,25 @@ def write_coverage(path: Path, rows: Iterable[dict[str, Any]]) -> bool:
         new = before + block + after
     if new == old:
         return False
-    path.write_bytes(new.encode())
+    _replace(path, new.encode())
     return True
+
+
+def _replace(path: Path, content: bytes) -> None:
+    """Write a file so that a failure, such as a full disk, leaves the old one as it was."""
+    path = path.resolve()  # A link stays a link.
+    draft = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with draft.open("xb") as file:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+        if path.exists():
+            path.open("r+b").close()  # Replacing would also work for a file that may not be written.
+            shutil.copymode(path, draft)
+        draft.replace(path)
+    finally:
+        draft.unlink(missing_ok=True)
 
 
 def _cell(text: str) -> str:

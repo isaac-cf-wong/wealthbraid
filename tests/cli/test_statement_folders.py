@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 
 import pytest
 from conftest import AGENT, HUMAN
@@ -13,7 +14,7 @@ from wealthbraid.book.book import Book
 from wealthbraid.book.verify import verify_book
 from wealthbraid.cli.main import app
 from wealthbraid.errors import UsageError
-from wealthbraid.services.evidence import _START, name_pattern
+from wealthbraid.services.evidence import _START, coverage, name_pattern, write_coverage
 
 
 def _pdf(text: str) -> bytes:
@@ -143,6 +144,18 @@ def test_a_file_that_may_not_be_read_does_not_stop_the_others(folder, run):
     assert _statuses(report) == {"202501.pdf": "refused", "202502.pdf": "registered"}
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a system that allows any bytes in a file name")
+def test_a_name_that_is_not_utf_8_does_not_stop_the_others(folder, run):
+    (folder / os.fsdecode(b"202412.\xff.pdf")).write_bytes(_pdf("odd"))
+    report = run("add-dir", folder, "--source", "Bank", code=4)
+    assert _statuses(report) == {
+        "202412.\\udcff.pdf": "refused",
+        "202501.pdf": "registered",
+        "202502.pdf": "registered",
+    }
+    assert "not valid UTF-8" in run("add-dir", folder, "--source", "Bank", code=4, as_json=False)
+
+
 @pytest.mark.parametrize(
     ("pattern", "fits", "others"),
     [
@@ -248,3 +261,42 @@ def test_write_refuses_a_damaged_block(book, run, tmp_path):
         path.write_text(damaged)
         assert run("coverage", "--write", path, code=4)["error"]["code"] == "validation"
         assert path.read_text() == damaged
+
+
+def test_a_failed_write_leaves_the_document_as_it_was(book, tmp_path):
+    resource = pytest.importorskip("resource")
+    path = tmp_path / "coverage.md"
+    text = "My text.\n" * 200
+    path.write_text(text)
+    _record(book, "Bank", "202501.pdf")
+    rows = coverage(book.state())
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (512, limits[1]))
+    try:
+        with pytest.raises(OSError, match="too large"):
+            write_coverage(path, rows)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    assert path.read_text() == text
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs permissions that count")
+def test_write_keeps_the_link_and_the_permissions_of_a_document(book, tmp_path):
+    path, link = tmp_path / "coverage.md", tmp_path / "link.md"
+    path.write_text("Mine.\n")
+    path.chmod(0o640)
+    link.symlink_to(path)
+    _record(book, "Bank", "202501.pdf")
+    assert write_coverage(link, coverage(book.state()))
+    assert link.is_symlink()
+    assert path.stat().st_mode & 0o777 == 0o640
+    assert _START in path.read_text()
+
+    path.chmod(0o440)
+    before = path.read_text()
+    _record(book, "Bank", "202502.pdf")
+    with pytest.raises(PermissionError):
+        write_coverage(link, coverage(book.state()))
+    assert path.read_text() == before
+    assert not list(tmp_path.glob(".*.tmp"))
