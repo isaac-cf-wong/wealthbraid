@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import secrets
 import shutil
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -210,14 +211,18 @@ def write_coverage(path: Path, rows: Iterable[dict[str, Any]]) -> bool:
 def _replace(path: Path, content: bytes) -> None:
     """Write a file so that a failure, such as a full disk, leaves the old one as it was."""
     path = path.resolve()  # A link stays a link.
-    draft = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    exists = path.exists()
+    if exists:
+        path.open("r+b").close()  # Replacing would also work for a file that may not be written.
+    draft = path.with_name(f".wealthbraid-{secrets.token_hex(8)}.tmp")
+    mode = 0o600 if exists else 0o666  # The draft of a private document is private from the start.
+    file = open(draft, "xb", opener=lambda name, flags: os.open(name, flags, mode))  # noqa: SIM115
     try:
-        with draft.open("xb") as file:
+        with file:
             file.write(content)
             file.flush()
             os.fsync(file.fileno())
-        if path.exists():
-            path.open("r+b").close()  # Replacing would also work for a file that may not be written.
+        if exists:
             shutil.copymode(path, draft)
         draft.replace(path)
     finally:

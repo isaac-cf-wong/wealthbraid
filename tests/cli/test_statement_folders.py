@@ -300,3 +300,28 @@ def test_write_keeps_the_link_and_the_permissions_of_a_document(book, tmp_path):
         write_coverage(link, coverage(book.state()))
     assert path.read_text() == before
     assert not list(tmp_path.glob(".*.tmp"))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows limits the whole path")
+def test_write_works_for_the_longest_name(tmp_path):
+    path = tmp_path / ("a" * 252 + ".md")
+    assert write_coverage(path, [])
+    path.write_text("Mine.\n")
+    assert write_coverage(path, [])
+    assert path.read_text().startswith("Mine.\n")
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs POSIX permissions")
+def test_a_private_document_is_private_while_it_is_written(tmp_path, monkeypatch):
+    path, other = tmp_path / "coverage.md", tmp_path / "other"
+    path.write_text("Mine.\n")
+    path.chmod(0o600)
+    modes = []
+    monkeypatch.setattr(os, "fsync", lambda number: modes.append(os.fstat(number).st_mode & 0o777))
+    assert write_coverage(path, [])
+    assert modes == [0o600]
+    # A new document gets the permissions of any new file.
+    other.touch()
+    assert write_coverage(tmp_path / "new.md", [])
+    assert (tmp_path / "new.md").stat().st_mode == other.stat().st_mode
