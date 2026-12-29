@@ -6,6 +6,35 @@ description: How AI agents use the wealthbraid CLI safely.
 wealthbraid is built so that an AI agent can do the analysis and a human keeps
 control of the ledger. This page is the contract an agent can rely on.
 
+## Install the skill
+
+A [skill](https://agentskills.io) is a file that an agent loads when a task
+needs it. The one that ships with wealthbraid is a short form of this page: the
+rules, the typical loop, and what to leave to you. Your agent needs a shell in
+which it can run `wealthbraid`.
+
+```bash
+wealthbraid skill install claude codex
+```
+
+| Agent                                      | Folder in your home directory, or in a project with `--project` |
+| ------------------------------------------ | --------------------------------------------------------------- |
+| `claude`                                   | `.claude/skills/wealthbraid`                                    |
+| `codex`, `copilot`, `gemini` or `opencode` | `.agents/skills/wealthbraid`                                    |
+
+- **Another agent, or a moved settings folder:** name its skills folder, as in
+  `wealthbraid skill install --dir ~/.my-agent/skills`.
+- **An agent without skills:** `wealthbraid skill show` prints the text, for you
+  to add to the agent's instructions.
+- **Update:** run the same `install` command after an upgrade of wealthbraid. It
+  replaces its own file, but not one that you edited or replaced by a link,
+  unless you pass `--force`.
+- **Remove:** delete the `wealthbraid` folder at the place in the table.
+
+The skill gives an agent no rights, and takes none away. An agent with a shell
+can still claim to be you; see the
+[security model](architecture.md#security-model).
+
 ## Rules of engagement
 
 1. **Identify yourself.** Pass `--actor agent:<name>` (before the command) or
