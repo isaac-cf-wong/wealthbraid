@@ -74,7 +74,7 @@ lock = "minimal"
 where = ["src"]
 
 [tool.setuptools.package-data]
-wealthbraid = ["*.pyi", "web/static/*", "web/templates/*"]
+wealthbraid = ["*.pyi", "skills/*/*", "web/static/*", "web/templates/*"]
 
 [[tool.setuptools-rust.ext-modules]]
 target = "wealthbraid._core"

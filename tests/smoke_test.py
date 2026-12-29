@@ -26,9 +26,19 @@ def test_cli_help() -> None:
     assert "usage:" in result.stdout.lower()
 
 
+def test_skill_is_packaged() -> None:
+    """Test that the skill for agents is in the package."""
+    result = subprocess.run(["wealthbraid", "skill", "show"], capture_output=True, text=True, check=False)  # noqa: S607
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("---\nname: wealthbraid\n")
+
+
 if __name__ == "__main__":
     test_basic_import()
     print("Smoke test passed: Package is importable.")
 
     test_cli_help()
     print("Smoke test passed: The CLI is executable.")
+
+    test_skill_is_packaged()
+    print("Smoke test passed: The skill is in the package.")

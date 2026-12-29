@@ -13,7 +13,14 @@ from typing import Annotated
 
 import typer
 
-from wealthbraid.cli import commands_analysis, commands_book, commands_ledger, commands_ops, commands_statements
+from wealthbraid.cli import (
+    commands_analysis,
+    commands_book,
+    commands_ledger,
+    commands_ops,
+    commands_skill,
+    commands_statements,
+)
 from wealthbraid.cli.common import JSON_ENV, OPTIONS, fail_message, json_wanted
 
 app = typer.Typer(
@@ -51,6 +58,7 @@ commands_ledger.register(app)
 commands_statements.register(app)
 commands_ops.register(app)
 commands_analysis.register(app)
+commands_skill.register(app)
 
 
 _GLOBAL_OPTIONS = {"--actor", "--book", "-b"}
