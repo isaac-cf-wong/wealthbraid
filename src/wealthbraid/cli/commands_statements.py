@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
-from wealthbraid.book.config import ImportProfile
 from wealthbraid.cli.common import (
+    OPTIONS,
     AtOption,
     JsonOption,
     emit,
@@ -26,8 +25,9 @@ from wealthbraid.cli.common import (
 )
 from wealthbraid.errors import NotFoundError, UsageError
 from wealthbraid.services.categorize import categorize, parse_assignments
-from wealthbraid.services.importing import import_csv
+from wealthbraid.services.importing import column_mapping, import_csv
 from wealthbraid.services.reconcile import reconcile, reconciliation_status
+from wealthbraid.services.views import evidence_view, import_view, lines_view
 
 evidence_app = typer.Typer(help="Source documents stored immutably by digest.", no_args_is_help=True)
 import_app = typer.Typer(help="Import statements as evidence plus statement lines.", no_args_is_help=True)
@@ -54,8 +54,7 @@ def evidence_add_command(
 @handle_errors
 def evidence_list_command(at: AtOption = None, as_json: JsonOption = False) -> None:
     """List evidence records."""
-    state = read_state(at)
-    data = [{"id": eid, **ev.model_dump(mode="json")} for eid, ev in state.evidence.items()]
+    data = evidence_view(read_state(at))
     emit(
         data,
         as_json,
@@ -86,35 +85,23 @@ def import_csv_command(
 ) -> None:
     """Import a CSV statement: stores the file and records one statement line per new row."""
     book = open_book()
-    if profile is not None:
-        if profile not in book.config.profiles:
-            raise UsageError(
-                f"unknown import profile {profile!r}; defined: {', '.join(book.config.profiles) or 'none'}"
-            )
-        mapping = book.config.profiles[profile]
-    else:
-        mapping = ImportProfile(name="command-line")
-    overrides = {
-        "date": date_column,
-        "amount": amount_column,
-        "description": description_column,
-        "payee": payee_column,
-        "external_id": reference_column,
-        "date_format": date_format,
-        "delimiter": delimiter,
-        "decimal_comma": decimal_comma,
-    }
-    mapping = replace(mapping, **{key: value for key, value in overrides.items() if value is not None})
+    mapping = column_mapping(
+        book.config,
+        profile,
+        name="command-line",
+        date=date_column,
+        amount=amount_column,
+        description=description_column,
+        payee=payee_column,
+        external_id=reference_column,
+        date_format=date_format,
+        delimiter=delimiter,
+        decimal_comma=decimal_comma,
+    )
     result = import_csv(
         book, file, actor=resolve_actor(book), profile=mapping, account=account, commodity=commodity, source=source
     )
-    data = {
-        "evidence": result.evidence,
-        "rows": result.rows,
-        "new_lines": result.new_lines,
-        "duplicate_rows": result.duplicates,
-        "operation": operation_json(result.operation) if result.operation else None,
-    }
+    data = import_view(result, book=OPTIONS.book)
     emit(
         data,
         as_json,
@@ -134,13 +121,7 @@ def lines_command(
     as_json: JsonOption = False,
 ) -> None:
     """List statement lines and the entries matching them."""
-    state = read_state(at)
-    ids = state.unmatched_lines() if unmatched else sorted(state.lines, key=lambda i: (state.lines[i].date, i))
-    data = [
-        {"id": line_id, "matched_by": state.line_matches.get(line_id), **state.lines[line_id].model_dump(mode="json")}
-        for line_id in ids
-        if account is None or state.lines[line_id].account == account
-    ]
+    data = lines_view(read_state(at), unmatched=unmatched, account=account)
     emit(
         data,
         as_json,

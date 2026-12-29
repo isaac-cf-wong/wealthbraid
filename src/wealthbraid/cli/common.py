@@ -39,6 +39,7 @@ from wealthbraid.errors import (
     ValidationError,
     WealthbraidError,
 )
+from wealthbraid.services.views import operation_view
 
 ACTOR_ENV = "WEALTHBRAID_ACTOR"
 JSON_ENV = "WEALTHBRAID_JSON"
@@ -182,7 +183,19 @@ def read_input(path: Path) -> str:
         raise UsageError(f"{path} is not UTF-8 text: {exc}") from exc
 
 
-def _default(value: Any) -> Any:
+def to_json(value: Any) -> Any:
+    """Convert a value that :mod:`json` does not know.
+
+    Args:
+        value: A date, decimal, set, tuple or model.
+
+    Returns:
+        Its JSON-compatible form.
+
+    Raises:
+        TypeError: If the value has none.
+
+    """
     if isinstance(value, (dt.date, dt.datetime)):
         return value.isoformat()
     if isinstance(value, Decimal):
@@ -204,9 +217,33 @@ def emit(data: Any, as_json: bool, text: Callable[[Any], str] | None = None) -> 
 
     """
     if json_wanted(as_json) or text is None:
-        typer.echo(json.dumps(data, indent=2, ensure_ascii=False, default=_default))
+        typer.echo(json.dumps(data, indent=2, ensure_ascii=False, default=to_json))
     else:
         typer.echo(text(data))
+
+
+APPLICATION_ERRORS = (WealthbraidError, EngineError, OSError, UnicodeDecodeError)
+
+
+def application_error(exc: Exception) -> WealthbraidError:
+    """Give an error its code in the error contract.
+
+    Args:
+        exc: One of :data:`APPLICATION_ERRORS`.
+
+    Returns:
+        The error with a code and the message to show.
+
+    """
+    if isinstance(exc, WealthbraidError):
+        return exc
+    if isinstance(exc, EngineError):
+        return ValidationError(str(exc))
+    if isinstance(exc, FileNotFoundError):
+        return NotFoundError(f"file not found: {exc.filename}")
+    if isinstance(exc, (IsADirectoryError, NotADirectoryError, UnicodeDecodeError)):
+        return UsageError(str(exc))
+    return StorageError(str(exc))
 
 
 def handle_errors[F: Callable[..., Any]](func: F) -> F:
@@ -224,16 +261,8 @@ def handle_errors[F: Callable[..., Any]](func: F) -> F:
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         try:
             return func(*args, **kwargs)
-        except WealthbraidError as exc:
-            _fail(exc, kwargs.get("as_json", False))
-        except EngineError as exc:
-            _fail(ValidationError(str(exc)), kwargs.get("as_json", False))
-        except FileNotFoundError as exc:
-            _fail(NotFoundError(f"file not found: {exc.filename}"), kwargs.get("as_json", False))
-        except (IsADirectoryError, NotADirectoryError, UnicodeDecodeError) as exc:
-            _fail(UsageError(str(exc)), kwargs.get("as_json", False))
-        except OSError as exc:
-            _fail(StorageError(str(exc)), kwargs.get("as_json", False))
+        except APPLICATION_ERRORS as exc:
+            _fail(application_error(exc), kwargs.get("as_json", False))
 
     return wrapper  # type: ignore[return-value]
 
@@ -332,34 +361,7 @@ def operation_json(operation: OperationState) -> dict[str, Any]:
         A JSON-compatible summary including provenance and status.
 
     """
-    return {
-        "id": operation.id,
-        "status": operation.status,
-        "tool": operation.data.tool,
-        "summary": operation.data.summary,
-        "actor": operation.record.actor,
-        "proposed_at": operation.record.recorded_at,
-        "reasoning": operation.data.reasoning,
-        "confidence": operation.data.confidence,
-        "evidence": operation.data.evidence,
-        "inputs": operation.data.inputs,
-        "book": str(OPTIONS.book.resolve()) if OPTIONS.book else None,
-        "base": operation.data.base,
-        "sensitive": operation.sensitive,
-        "changes": [change.model_dump(mode="json", exclude_none=True) for change in operation.data.changes],
-        "decision": (
-            {
-                "id": operation.decision.id,
-                "actor": operation.decision.actor,
-                "verdict": operation.decision.data.get("verdict"),
-                "note": operation.decision.data.get("note"),
-                "decided_at": operation.decision.recorded_at,
-            }
-            if operation.decision
-            else None
-        ),
-        "results": operation.results,
-    }
+    return operation_view(operation, book=OPTIONS.book)
 
 
 def operation_text(data: dict[str, Any]) -> str:

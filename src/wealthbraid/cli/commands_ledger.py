@@ -28,6 +28,7 @@ from wealthbraid.engine.balancing import balance_transaction
 from wealthbraid.engine.money import Amount
 from wealthbraid.engine.transaction import Posting, Transaction
 from wealthbraid.errors import NotFoundError, UsageError
+from wealthbraid.services.views import accounts_view, entries_view
 from wealthbraid.store.records import RecordKind
 
 PostingOption = Annotated[
@@ -99,18 +100,7 @@ def _current_entry(state: BookState, entry_id: str) -> EntryVersion:
 @handle_errors
 def accounts_command(at: AtOption = None, as_json: JsonOption = False) -> None:
     """List accounts with their open and close dates."""
-    state = read_state(at)
-    data = [
-        {
-            "account": a.name,
-            "opened": a.opened.isoformat(),
-            "closed": a.closed.isoformat() if a.closed else None,
-            "commodities": list(a.commodities),
-            "description": a.description,
-            "record": a.open_record,
-        }
-        for a in sorted(state.accounts.values(), key=lambda a: a.name)
-    ]
+    data = accounts_view(read_state(at))
     emit(
         data,
         as_json,
@@ -194,24 +184,12 @@ def entries_command(
     as_json: JsonOption = False,
 ) -> None:
     """List current entry versions (corrected entries show their latest version)."""
-    state = read_state(at)
-    first = parse_date(start, "--from", default=dt.date.min)
-    last = parse_date(end, "--to", default=dt.date.max)
-    data = []
-    for version in state.sorted_entries():
-        if not first <= version.data.date <= last:
-            continue
-        postings = version.data.postings
-        if account and not any(p.account == account or p.account.startswith(account + ":") for p in postings):
-            continue
-        data.append(
-            {
-                "id": version.id,
-                "origin": version.origin,
-                "corrected": len(version.history) > 1,
-                **version.data.model_dump(mode="json"),
-            }
-        )
+    data = entries_view(
+        read_state(at),
+        account=account,
+        start=parse_date(start, "--from", default=dt.date.min),
+        end=parse_date(end, "--to", default=dt.date.max),
+    )
 
     def text(rows: list[dict[str, Any]]) -> str:
         out = []

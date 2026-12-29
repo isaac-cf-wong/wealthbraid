@@ -40,19 +40,29 @@ uv tool install wealthbraid      # or: pip install wealthbraid
 uv sync && uv run wealthbraid --help
 ```
 
-## Teach your agent
+## Connect your agent
 
-The package ships with a [skill](https://agentskills.io): a file that teaches an
-AI agent to use the command line and to leave every decision to you.
+Choose one of two ways. In both, the agent proposes and you decide.
+
+**A skill**, for an agent that has a shell. The package ships with a
+[skill](https://agentskills.io), a file that teaches an agent to use the command
+line:
 
 ```bash
 wealthbraid skill install claude             # or codex, copilot, gemini, opencode
 wealthbraid skill install claude --project   # only for the current folder
 ```
 
-Run the same command again after an upgrade. See
-[the agent guide](https://isaac-cf-wong.github.io/wealthbraid/agent-guide/) for
-other agents and for how to remove it.
+**An MCP server**, for an agent without a shell, or if you want it to have only
+these tools. It needs `pip install "wealthbraid[mcp]"`, and your agent's program
+starts it:
+
+```bash
+wealthbraid --book ~/finances --actor agent:assistant mcp --files ~/statements
+```
+
+See [the agent guide](https://isaac-cf-wong.github.io/wealthbraid/agent-guide/)
+for the choice between the two and for the setup of each.
 
 ## A month in wealthbraid
 
@@ -103,7 +113,7 @@ reproduces a past view exactly.
 | Statements | `evidence add/list`, `import csv`, `lines`, `categorize`, `reconcile`, `reconciliations` |
 | Workflow   | `propose`, `review`, `ops list/show/approve/reject`, `note add`                          |
 | Analysis   | `report balances/income/networth/cashflow`, `explain change`, `scenario run/template`    |
-| Agents     | `skill show/install`                                                                     |
+| Agents     | `skill show/install`, `mcp`                                                              |
 
 Every command accepts `--json`. See [the agent guide](docs/agent-guide.md) for
 the machine contract and [the architecture](docs/architecture.md) for the

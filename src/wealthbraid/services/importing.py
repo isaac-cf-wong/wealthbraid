@@ -23,9 +23,10 @@ import re
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from wealthbraid.book.book import Book
-from wealthbraid.book.config import ImportProfile
+from wealthbraid.book.config import BookConfig, ImportProfile
 from wealthbraid.book.state import OperationState
 from wealthbraid.errors import NotFoundError, UsageError, ValidationError
 
@@ -195,6 +196,31 @@ def fingerprint_rows(rows: list[ParsedRow], *, account: str, commodity: str) -> 
         basis = f"{content}|{occurrence}"
         fingerprints.append(hashlib.sha256(basis.encode("utf-8")).hexdigest()[:32])
     return fingerprints
+
+
+def column_mapping(config: BookConfig, profile: str | None, *, name: str, **columns: Any) -> ImportProfile:
+    """Return the mapping for an import.
+
+    Args:
+        config: The book's settings.
+        profile: The name of a profile in the settings, if one is used.
+        name: What to call the mapping without a profile.
+        **columns: Fields of :class:`ImportProfile` to set; ``None`` keeps the profile's value.
+
+    Returns:
+        The mapping.
+
+    Raises:
+        UsageError: If there is no such profile.
+
+    """
+    if profile is None:
+        mapping = ImportProfile(name=name)
+    elif profile in config.profiles:
+        mapping = config.profiles[profile]
+    else:
+        raise UsageError(f"unknown import profile {profile!r}; defined: {', '.join(config.profiles) or 'none'}")
+    return replace(mapping, **{key: value for key, value in columns.items() if value is not None})
 
 
 def import_csv(  # noqa: PLR0913 - keyword-only options

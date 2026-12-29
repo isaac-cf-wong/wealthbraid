@@ -68,9 +68,18 @@ same change twice.
 Read the CSV file first: the header for the column names, and some rows for the
 order of day and month, the decimal sign and the delimiter.
 
-The statement's own account has to be open and approved before the import. If
-`wealthbraid accounts` doesn't list it, propose it first, with the `open`
-command below, and wait for the user.
+The statement's own account must be open and approved before the import, and the
+accounts for its lines before you categorize them. If one is missing in the
+output of `wealthbraid accounts --json`, propose it now. Names start with
+`Assets`, `Liabilities`, `Equity`, `Income` or `Expenses`. Choose a date on or
+before the first entry that will use the account:
+
+```bash
+wealthbraid --actor agent:assistant open Assets:Bank:Checking Expenses:Transport Equity:Opening-Balances --date 2026-01-01 --reasoning "The statement's account, train tickets and the opening balance have no account yet." --json
+```
+
+If the statement's own account was missing, stop and wait for the user's
+approval. Then import:
 
 ```bash
 wealthbraid --actor agent:assistant import csv statement.csv --account Assets:Bank:Checking --date-column Date --amount-column Amount --payee-column Payee --description-column Description --json
@@ -81,15 +90,6 @@ wealthbraid --actor agent:assistant import csv statement.csv --account Assets:Ba
   `--decimal-comma`.
 - `--profile NAME` takes all of these from `wealthbraid.toml`, if the user has
   set up a profile there.
-
-The commands below can only use accounts that are already open, so propose
-missing ones now. Names start with `Assets`, `Liabilities`, `Equity`, `Income`
-or `Expenses`. Choose a date on or before the first entry that will use the
-account:
-
-```bash
-wealthbraid --actor agent:assistant open Expenses:Transport Equity:Opening-Balances --date 2026-01-01 --reasoning "Train tickets and the opening balance have no account yet." --json
-```
 
 **Stop here.** The lines and accounts can't be used before the user approves
 them. In the same message, ask about:
