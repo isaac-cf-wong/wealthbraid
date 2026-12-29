@@ -68,6 +68,10 @@ same change twice.
 Read the CSV file first: the header for the column names, and some rows for the
 order of day and month, the decimal sign and the delimiter.
 
+The statement's own account has to be open and approved before the import. If
+`wealthbraid accounts` doesn't list it, propose it first, with the `open`
+command below, and wait for the user.
+
 ```bash
 wealthbraid --actor agent:assistant import csv statement.csv --account Assets:Bank:Checking --date-column Date --amount-column Amount --payee-column Payee --description-column Description --json
 ```
@@ -159,13 +163,16 @@ gap.
 wealthbraid report balances --json
 wealthbraid report income --from 2026-08-01 --to 2026-08-31 --json
 wealthbraid report cashflow --from 2026-08-01 --to 2026-08-31 --json
-wealthbraid report networth --json
+wealthbraid report networth --as-of 2026-08-31 --json
 wealthbraid explain change Expenses --from 2026-08-01 --to 2026-08-31 --json
 wealthbraid trace ent_ID --json
 ```
 
 For spending, `income` gives the totals by category and `explain change` the
 single entries behind them. Proposals that still wait are not in any report.
+
+Always give `networth` a date: without `--as-of` it takes today, and the same
+command gives another result later.
 
 Quote the numbers as printed and name `basis.as_of_record`. With that id at the
 end of the same command, as in `--at RECORD`, the user gets the same numbers

@@ -172,8 +172,8 @@ def test_the_loop_works_as_written(tmp_path, monkeypatch):
         assert language == "bash"
         command, _, stdin = block.partition(" <<'JSON'\n")
         for line in command.splitlines():
-            words = shlex.split(line)
-            assert words.pop(0) == "wealthbraid"
+            program, *words = shlex.split(line)
+            assert program == "wealthbraid"
             result = runner.invoke(app, words, input=stdin.removesuffix("JSON\n"), catch_exceptions=False)
             assert result.exit_code == 0, (line, result.output)
             ran.append((words, json.loads(result.stdout)))
@@ -337,6 +337,20 @@ def test_nothing_is_installed_if_one_place_fails(home, monkeypatch, obstacle):
     assert skill("install", "codex", "claude").exit_code in (1, 2)
     assert Path(path).read_bytes() == before
     assert [p.name for p in Path(path).parent.iterdir()] == ["SKILL.md"]
+
+
+def test_other_files_in_the_folder_stay(home, monkeypatch):
+    """Not even a file with the name that the command would use for its own temporary file is touched."""
+    monkeypatch.setattr(commands_skill.secrets, "token_hex", lambda _: "taken")
+    folder = home / ".claude" / "skills" / "wealthbraid"
+    folder.mkdir(parents=True)
+    (folder / ".SKILL.md.taken").write_text("Someone else's.", encoding="utf-8")
+    assert skill("install", "claude").exit_code == 1
+    assert [p.name for p in folder.iterdir()] == [".SKILL.md.taken"]
+    monkeypatch.undo()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    installed("claude")
+    assert sorted(p.name for p in folder.iterdir()) == [".SKILL.md.taken", "SKILL.md"]
 
 
 def test_an_unchanged_copy_is_not_written_again(home):

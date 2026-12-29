@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import re
+import secrets
 from enum import StrEnum
 from importlib.resources import files
 from pathlib import Path
@@ -69,18 +69,19 @@ def _write_all(paths: list[Path], content: bytes) -> None:
 
     A link in place of a file is replaced, never followed.
     """
-    parts = {path: path.with_name(f".{path.name}.{os.getpid()}") for path in paths}
+    parts: dict[Path, Path] = {}
     try:
-        for path, part in parts.items():
+        for path in paths:
             path.parent.mkdir(parents=True, exist_ok=True)
+            part = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
             with part.open("xb") as file:
+                parts[path] = part
                 file.write(content)
         for path, part in parts.items():
             part.replace(path)
     finally:
         for part in parts.values():
-            if part.exists():
-                part.unlink()
+            part.unlink(missing_ok=True)
 
 
 @handle_errors
