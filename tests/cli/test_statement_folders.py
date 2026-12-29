@@ -216,6 +216,10 @@ def test_an_empty_pattern_is_refused():
         ("bank_01-2025.pdf", "2025-01"),
         ("01_2025-03.pdf", "2025-03"),
         ("01-2025_02-2025.pdf", None),
+        ("01-2025_to_2025-02.pdf", None),
+        ("2025-02_to_01-2025.pdf", None),
+        ("2025-02__2025-03__012025__012025__012025.pdf", None),
+        ("012025_2025-01.pdf", "2025-01"),
         ("2025-01_2025-02.pdf", None),
         ("01-02-2025.pdf", None),
         ("1-02-2025.pdf", None),
@@ -362,3 +366,36 @@ def test_a_private_document_is_private_while_it_is_written(tmp_path, monkeypatch
     other.touch()
     assert write_coverage(tmp_path / "new.md", [])
     assert (tmp_path / "new.md").stat().st_mode == other.stat().st_mode
+
+
+def test_write_keeps_the_group_of_a_document(tmp_path):
+    path = tmp_path / "coverage.md"
+    path.write_text("Mine.\n")
+    others = set(os.getgroups() if hasattr(os, "getgroups") else ()) - {path.stat().st_gid}
+    if not others:
+        pytest.skip("needs a user with two groups")
+    os.chown(path, -1, min(others))
+    path.chmod(0o640)
+    before = path.stat()
+    assert write_coverage(path, [])
+    after = path.stat()
+    assert (after.st_uid, after.st_gid, after.st_mode) == (before.st_uid, min(others), before.st_mode)
+
+
+@pytest.mark.skipif(not hasattr(os, "chown"), reason="needs POSIX groups")
+def test_a_document_whose_group_cannot_be_kept_is_left_alone(tmp_path, monkeypatch):
+    path = tmp_path / "coverage.md"
+    path.write_text("Mine.\n")
+    others = set(os.getgroups()) - {path.stat().st_gid}
+    if not others:
+        pytest.skip("needs a user with two groups")
+    os.chown(path, -1, min(others))
+
+    def refuse(*_args):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "chown", refuse)
+    with pytest.raises(PermissionError):
+        write_coverage(path, [])
+    assert path.read_text() == "Mine.\n"
+    assert list(tmp_path.iterdir()) == [path]
