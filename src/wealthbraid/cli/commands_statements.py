@@ -23,8 +23,9 @@ from wealthbraid.cli.common import (
     resolve_actor,
     table,
 )
-from wealthbraid.errors import NotFoundError, UsageError
+from wealthbraid.errors import ConflictError, NotFoundError, UsageError, ValidationError
 from wealthbraid.services.categorize import categorize, parse_assignments
+from wealthbraid.services.evidence import add_folder, coverage, write_coverage
 from wealthbraid.services.importing import column_mapping, import_csv
 from wealthbraid.services.reconcile import reconcile, reconciliation_status
 from wealthbraid.services.views import evidence_view, import_view, lines_view
@@ -64,6 +65,92 @@ def evidence_list_command(at: AtOption = None, as_json: JsonOption = False) -> N
             right=[2],
         ),
     )
+
+
+@handle_errors
+def evidence_add_dir_command(
+    folder: Annotated[Path, typer.Argument(help="The folder with the documents. Its subfolders are not looked at.")],
+    source: Annotated[str, typer.Option(help="Where the documents came from, e.g. the bank.")],
+    pattern: Annotated[
+        str,
+        typer.Option(
+            help="The form of the file names: YYYY is a year, MM a month, * any text, ? one character. "
+            "Without a dot in it, any extension may follow."
+        ),
+    ] = "YYYYMM",
+    as_json: JsonOption = False,
+) -> None:
+    """Store the documents of a folder as evidence; a second run adds only what is new.
+
+    Prints the result for every file. Exits with 4 if a file was refused, otherwise with 7 if documents wait for
+    approval.
+    """
+    book = open_book()
+    report = add_folder(book, folder, actor=resolve_actor(book), source=source, pattern=pattern)
+
+    def text(data: dict[str, Any]) -> str:
+        rows, statuses = data["files"], [row["status"] for row in data["files"]]
+        lines = []
+        for row in rows:
+            recorded_as = row.get("recorded_as", row["file"])
+            detail = row.get("reason") or (f"as {recorded_as}" if recorded_as != row["file"] else "")
+            lines.append(f"{row['status']:<10}  {row['file']}" + (f"  ({detail})" if detail else ""))
+        counts = [f"{statuses.count(status)} {status}" for status in ("registered", "present", "waiting", "refused")]
+        lines.append(", ".join(counts))
+        if "waiting" in statuses:
+            lines.append("a human has to approve what is waiting: `wealthbraid review` or the web UI")
+        return "\n".join(lines)
+
+    emit(report, as_json, text)
+    statuses = {row["status"] for row in report["files"]}
+    if "refused" in statuses:
+        raise typer.Exit(ValidationError.exit_code)
+    if "waiting" in statuses:
+        raise typer.Exit(ConflictError.exit_code)
+
+
+@handle_errors
+def evidence_coverage_command(
+    write: Annotated[
+        Path | None,
+        typer.Option(help="Also put the table into this Markdown file; text around the table stays as it is."),
+    ] = None,
+    at: AtOption = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Show which months the recorded statements of each source cover, and which are missing.
+
+    The month comes from the file name, such as 202501.pdf or bank-2025-01-31.csv.
+    """
+    data: dict[str, Any] = {"sources": coverage(read_state(at))}
+    if write:
+        data |= {"file": str(write), "changed": write_coverage(write, data["sources"])}
+
+    def text(d: dict[str, Any]) -> str:
+        shown = (
+            table(
+                [
+                    (
+                        r["source"] or "(none)",
+                        r["statements"],
+                        r["first"] or "",
+                        r["last"] or "",
+                        r["other"],
+                        ", ".join(r["missing"]),
+                    )
+                    for r in d["sources"]
+                ],
+                ["source", "statements", "first", "last", "other", "missing"],
+                right=[1, 4],
+            )
+            if d["sources"]
+            else "no evidence"
+        )
+        if "file" in d:
+            shown += f"\n{d['file']}: {'updated' if d['changed'] else 'unchanged'}"
+        return shown
+
+    emit(data, as_json, text)
 
 
 @handle_errors
@@ -251,7 +338,9 @@ def register(app: typer.Typer) -> None:
 
     """
     evidence_app.command("add")(evidence_add_command)
+    evidence_app.command("add-dir")(evidence_add_dir_command)
     evidence_app.command("list")(evidence_list_command)
+    evidence_app.command("coverage")(evidence_coverage_command)
     import_app.command("csv")(import_csv_command)
     app.add_typer(evidence_app, name="evidence")
     app.add_typer(import_app, name="import")

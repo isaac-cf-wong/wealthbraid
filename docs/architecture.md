@@ -66,8 +66,9 @@ then move the loose file out of `evidence/`. Links to folders are followed in
 is behind any other is not looked at. Apart from that, a book never passes when
 `verify` may not look at a file or link in either folder, or when the system
 can't follow a link, for example because the chain of links is too long. A link
-that leads nowhere or back to itself is ignored. Files elsewhere in the book's
-directory are ignored.
+that leads nowhere or back to itself is ignored, unless telling so takes more
+than 1000 links; that is an error too. Files elsewhere in the book's directory
+are ignored.
 
 A record:
 

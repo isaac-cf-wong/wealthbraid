@@ -182,6 +182,19 @@ This proposes a checkpoint, which the user approves too. Tell them the
 report it; `unmatched_lines` is a good start. Don't invent an entry to close the
 gap.
 
+If the user has a folder of statements to keep, such as `202501.pdf` and
+`202502.pdf` from one bank, store them together. Then show which months are
+missing:
+
+```bash
+wealthbraid --actor agent:assistant evidence add-dir statements --source "My Bank" --pattern YYYYMM --json
+wealthbraid evidence coverage --json
+```
+
+In the pattern, `YYYY` is a year, `MM` a month, `*` any text and `?` one
+character. The output has a `status` for every file. A file with `refused` was
+not stored: tell the user its `reason`, and don't rename their files yourself.
+
 ### 5. Report and explain
 
 ```bash

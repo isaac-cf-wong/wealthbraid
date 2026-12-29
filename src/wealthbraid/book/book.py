@@ -277,29 +277,60 @@ class Book:
 
         """
         check_actor(actor)
-        digest = self.store.put_evidence(content)
-        existing = self.state().evidence_by_sha.get(digest)
+        data = self.store_document(content, filename=filename, source=source, description=description)
+        existing = self.state().evidence_by_sha.get(data.sha256)
         if existing is not None:
             return existing, None
-        data = EvidenceData(
-            sha256=digest,
+        operation = self.record_documents([data], actor=actor)
+        if operation.status != "applied":
+            raise ConflictError(
+                f"evidence operation {operation.id} awaits approval; approve it before citing the evidence"
+            )
+        return operation.results[0], operation
+
+    def store_document(
+        self, content: bytes, *, filename: str, source: str | None = None, description: str | None = None
+    ) -> EvidenceData:
+        """Store the bytes of a document, without recording it yet.
+
+        Args:
+            content: The document bytes.
+            filename: The original file name.
+            source: Where it came from, e.g. a bank name.
+            description: A free-text description.
+
+        Returns:
+            What :meth:`record_documents` needs.
+
+        """
+        return EvidenceData(
+            sha256=self.store.put_evidence(content),
             filename=Path(filename).name,
             media_type=mimetypes.guess_type(filename)[0] or "application/octet-stream",
             size=len(content),
             source=source,
             description=description,
         )
-        operation = self.propose(
+
+    def record_documents(self, documents: Sequence[EvidenceData], *, actor: str) -> OperationState:
+        """Propose evidence records for stored documents, all in one operation.
+
+        Args:
+            documents: Documents from :meth:`store_document` that the book has no record of.
+            actor: Who is adding them.
+
+        Returns:
+            The operation, which is applied unless the book requires approval even for evidence.
+
+        """
+        names = [document.filename for document in documents]
+        one = len(names) == 1
+        return self.propose(
             actor=actor,
             tool="evidence.add",
-            summary=f"Add evidence {data.filename}",
-            changes=[{"kind": "evidence", "data": dump_data(data)}],
-            reasoning="Store the source document so later records can cite it.",
+            summary=f"Add evidence {names[0]}" if one else f"Add {len(names)} documents as evidence",
+            changes=[{"kind": "evidence", "data": dump_data(document)} for document in documents],
+            reasoning=f"Store the source document{'' if one else 's'} so later records can cite {'it' if one else 'them'}.",
             confidence=1.0,
-            inputs={"filename": data.filename},
+            inputs={"filename": names[0]} if one else {"filenames": names},
         )
-        if operation.status != "applied":
-            raise ConflictError(
-                f"evidence operation {operation.id} awaits approval; approve it before citing the evidence"
-            )
-        return operation.results[0], operation

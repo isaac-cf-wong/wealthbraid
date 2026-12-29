@@ -101,6 +101,7 @@ def run(argv: list[str] | None = None) -> None:
 
     """
     args = list(sys.argv[1:] if argv is None else argv)
+    OPTIONS.json = False  # An earlier call in this process may have set it; parsing can fail before it is set again.
     wants_json = "--json" in args or json_wanted(flag=False)
     try:
         result = app(args=args, prog_name="wealthbraid", standalone_mode=False)

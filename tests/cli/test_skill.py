@@ -144,6 +144,15 @@ def _approve_what_waits(root):
         _run(["--actor", HUMAN, "ops", "approve", operation.id])
 
 
+def _write_statements(work):
+    (work / "statement.csv").write_text(
+        "Date,Amount,Payee,Description\n2026-08-19,-62.50,Corner shop,Card\n2026-08-25,1250.00,Employer,Salary\n",
+        encoding="utf-8",
+    )
+    (work / "statements").mkdir()
+    (work / "statements" / "202501.pdf").write_bytes(b"%PDF-1.4 synthetic")
+
+
 def test_the_loop_works_as_written(tmp_path, monkeypatch):
     """Run every shell command of the skill in order, with a human who approves what waits."""
     work = tmp_path / "work"
@@ -156,10 +165,7 @@ def test_the_loop_works_as_written(tmp_path, monkeypatch):
     _run(["init", str(root), "--user", "alice"])
     accounts = ["Income:Salary", "Expenses:Groceries"]
     _run(["--actor", HUMAN, "open", *accounts, "--date", "2026-01-01", "--approve"])
-    (work / "statement.csv").write_text(
-        "Date,Amount,Payee,Description\n2026-08-19,-62.50,Corner shop,Card\n2026-08-25,1250.00,Employer,Salary\n",
-        encoding="utf-8",
-    )
+    _write_statements(work)
 
     ran = []
     for language, template in FENCE_RE.findall(skill_text()):
