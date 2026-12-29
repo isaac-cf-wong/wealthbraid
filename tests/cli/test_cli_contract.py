@@ -287,6 +287,18 @@ def test_click_usage_errors_are_json_when_requested(argv, capsys):
     assert json.loads(captured.err)["error"]["code"] == "usage"
 
 
+@pytest.mark.parametrize("argv", [["--nope"], ["frobnicate"], ["ops", "show"]])
+def test_a_usage_error_does_not_inherit_json_from_an_earlier_call(argv, capsys, monkeypatch):
+    monkeypatch.delenv("WEALTHBRAID_JSON", raising=False)
+    with pytest.raises(SystemExit):
+        cli_main.run(["--json", "--version"])
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exit_info:
+        cli_main.run(argv)
+    assert exit_info.value.code == 2
+    assert "\nError: " in "\n" + capsys.readouterr().err
+
+
 def test_actor_after_subcommand_gets_a_placement_hint(capsys):
     with pytest.raises(SystemExit):
         cli_main.run(["ops", "approve", "opr_x", "--actor", "human:alice", "--json"])

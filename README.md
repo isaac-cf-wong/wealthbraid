@@ -101,19 +101,27 @@ wealthbraid scenario template > plan.toml && wealthbraid scenario run plan.toml
 wealthbraid verify
 ```
 
+Keep the statements themselves in the book, and see which months are missing:
+
+```bash
+wealthbraid --actor human:alice evidence add-dir ~/statements --source "My Bank"   # files named 202501.pdf, 202502.pdf, …
+wealthbraid evidence coverage                                                      # --write FILE keeps a table in a Markdown file
+```
+
 Every report includes the record id it was computed from. `--at <record>`
 reproduces a past view exactly.
 
 ## Commands
 
-| Area       | Commands                                                                                 |
-| ---------- | ---------------------------------------------------------------------------------------- |
-| Book       | `init`, `status`, `verify`, `log`, `show`, `trace`, `schema`, `serve`                    |
-| Ledger     | `accounts`, `open`, `close`, `entries`, `add`, `correct`, `void`, `price`                |
-| Statements | `evidence add/list`, `import csv`, `lines`, `categorize`, `reconcile`, `reconciliations` |
-| Workflow   | `propose`, `review`, `ops list/show/approve/reject`, `note add`                          |
-| Analysis   | `report balances/income/networth/cashflow`, `explain change`, `scenario run/template`    |
-| Agents     | `skill show/install`, `mcp`                                                              |
+| Area       | Commands                                                                              |
+| ---------- | ------------------------------------------------------------------------------------- |
+| Book       | `init`, `status`, `verify`, `log`, `show`, `trace`, `schema`, `serve`                 |
+| Ledger     | `accounts`, `open`, `close`, `entries`, `add`, `correct`, `void`, `price`             |
+| Evidence   | `evidence add/add-dir/list/coverage`                                                  |
+| Statements | `import csv`, `lines`, `categorize`, `reconcile`, `reconciliations`                   |
+| Workflow   | `propose`, `review`, `ops list/show/approve/reject`, `note add`                       |
+| Analysis   | `report balances/income/networth/cashflow`, `explain change`, `scenario run/template` |
+| Agents     | `skill show/install`, `mcp`                                                           |
 
 Every command accepts `--json`. See [the agent guide](docs/agent-guide.md) for
 the machine contract and [the architecture](docs/architecture.md) for the

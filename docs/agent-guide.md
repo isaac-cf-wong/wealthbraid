@@ -117,10 +117,12 @@ What the server does not do:
 
 1. **Identify yourself.** Pass `--actor agent:<name>` (before the command) or
    set `WEALTHBRAID_ACTOR=agent:<name>`. A command that writes without an actor
-   is refused with exit 6, whether or not a terminal is attached, unless the
-   book's settings name a default actor. It is then recorded under that name,
-   which is usually the user's, so don't rely on it. A malformed actor is
-   refused by every command.
+   is refused with exit 6, whether or not a terminal is attached. The book's
+   settings may name a default actor for commands that add or propose. They are
+   then recorded under that name, which is usually the user's, so don't rely on
+   it. The default never decides: `ops approve`, `ops reject`,
+   `ops reject-obsolete`, `--approve` and `mcp` always need an explicit actor. A
+   malformed actor is refused by every command.
 2. **Propose, don't decide.** Agents can't approve or reject (exit 6). Balances
    change only after a human approves.
 3. **Explain yourself.** Every proposal needs a reasoning summary and a
@@ -137,8 +139,10 @@ What the server does not do:
   `3` not found · `4` validation · `5` integrity · `6` policy · `7` conflict.
   Command-line parsing errors (unknown options, missing arguments) use the same
   JSON shape with code `usage`.
-- `--actor` and `--book` are global options:
-  `wealthbraid --actor agent:claude --book ~/finances <command> ...`.
+- `--actor` and `--book` are global options, so they go before the command:
+  `wealthbraid --actor agent:claude --book ~/finances <command> ...`. `--json`
+  works before or after it.
+- `wealthbraid --version` prints the installed version, also outside a book.
 - `verify` is a report. It prints `{"ok": ..., "problems": [...]}` on stdout and
   exits `5` when the book fails verification.
 - Reports also carry `basis.integrity_issues`. When it is non-zero, records that
@@ -159,6 +163,8 @@ wealthbraid lines --unmatched            # rows to account for, once approved
 wealthbraid categorize                   # rule-based proposal
 wealthbraid categorize --assignments picks.json --reasoning "…"   # your own picks
 wealthbraid reconcile Assets:Bank:Checking --date 2026-08-31 --balance 6384.56 --evidence evd_…
+wealthbraid evidence add-dir ~/statements --source "My Bank"      # stores 202501.pdf, 202502.pdf, …
+wealthbraid evidence coverage            # which months are missing, per source
 wealthbraid explain change Expenses --from 2026-08-01 --to 2026-08-31
 wealthbraid note add ent_… --text "Annual insurance premium, paid once a year." --confidence 0.8
 ```
