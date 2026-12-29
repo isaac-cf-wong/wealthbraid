@@ -132,6 +132,18 @@ def _fields(data) -> set[str]:
     return names
 
 
+def _run(words, stdin=""):
+    result = runner.invoke(app, words, input=stdin, catch_exceptions=False)
+    assert result.exit_code == 0, (words, result.output)
+    return result.stdout
+
+
+def _approve_what_waits(root):
+    for operation in [o for o in Book(root).state().operations.values() if o.status == "pending"]:
+        assert operation.record.actor == "agent:assistant"
+        _run(["--actor", HUMAN, "ops", "approve", operation.id])
+
+
 def test_the_loop_works_as_written(tmp_path, monkeypatch):
     """Run every shell command of the skill in order, with a human who approves what waits."""
     work = tmp_path / "work"
@@ -141,10 +153,9 @@ def test_the_loop_works_as_written(tmp_path, monkeypatch):
     monkeypatch.delenv("WEALTHBRAID_ACTOR", raising=False)
     root = tmp_path / "book"
     monkeypatch.setenv("WEALTHBRAID_BOOK", str(root))
-    assert runner.invoke(app, ["init", str(root), "--user", "alice"]).exit_code == 0
+    _run(["init", str(root), "--user", "alice"])
     accounts = ["Income:Salary", "Expenses:Groceries"]
-    opened = runner.invoke(app, ["--actor", HUMAN, "open", *accounts, "--date", "2026-01-01", "--approve"])
-    assert opened.exit_code == 0, opened.output
+    _run(["--actor", HUMAN, "open", *accounts, "--date", "2026-01-01", "--approve"])
     (work / "statement.csv").write_text(
         "Date,Amount,Payee,Description\n2026-08-19,-62.50,Corner shop,Card\n2026-08-25,1250.00,Employer,Salary\n",
         encoding="utf-8",
@@ -167,6 +178,7 @@ def test_the_loop_works_as_written(tmp_path, monkeypatch):
             picks = json.loads(block)
             other = [line for line in state.lines if line != picks[0]["line"]]
             picks += [{**picks[0], "line": line, "account": "Income:Salary"} for line in other]
+            picks[-1]["narration"] = "Salary for August"
             (work / "picks.json").write_text(json.dumps(picks), encoding="utf-8")
             continue
         assert language == "bash"
@@ -174,13 +186,8 @@ def test_the_loop_works_as_written(tmp_path, monkeypatch):
         for line in command.splitlines():
             program, *words = shlex.split(line)
             assert program == "wealthbraid"
-            result = runner.invoke(app, words, input=stdin.removesuffix("JSON\n"), catch_exceptions=False)
-            assert result.exit_code == 0, (line, result.output)
-            ran.append((words, json.loads(result.stdout)))
-        for operation in [o for o in Book(root).state().operations.values() if o.status == "pending"]:
-            assert operation.record.actor == "agent:assistant"
-            approved = runner.invoke(app, ["--actor", HUMAN, "ops", "approve", operation.id])
-            assert approved.exit_code == 0, approved.output
+            ran.append((words, json.loads(_run(words, stdin.removesuffix("JSON\n")))))
+        _approve_what_waits(root)
 
     results = {" ".join(word for word in words if not word.startswith("-")): data for words, data in ran}
     assert len(ran) > 15
@@ -189,6 +196,7 @@ def test_the_loop_works_as_written(tmp_path, monkeypatch):
     [picked] = [data for command, data in results.items() if "picks.json" in command]
     change = picked["operation"]["changes"][0]
     assert change["rationale"] == "The payee is a railway company. (confidence 0.85)"
+    assert picked["operation"]["changes"][-1]["data"]["narration"] == "Salary for August"
     # Fields that the text names, apart from file names and a kind of change that look the same.
     codes = re.findall(r"`([a-z]+(?:[._][a-z]+)+)`", FENCE_RE.sub("", skill_text()))
     fields = set(codes) - {"wealthbraid.toml", "picks.json", "account.open"}
@@ -198,6 +206,10 @@ def test_the_loop_works_as_written(tmp_path, monkeypatch):
     assert not final.integrity_issues
     assert len(final.entries) == 3
     assert {o.status for o in final.operations.values()} == {"applied"}
+    # The accounts and the opening balance need one approval, before the import.
+    agents = [o for o in final.operations.values() if o.record.actor == "agent:assistant"]
+    tools = [o.data.tool for o in agents if o.sensitive]
+    assert tools[:2] == ["agent.open-accounts", "import.csv"]
 
 
 # --- Installing ----------------------------------------------------------------------------------

@@ -14,7 +14,7 @@ from wealthbraid.book.config import CategorizeRule, ImportProfile
 from wealthbraid.book.verify import verify_book
 from wealthbraid.engine.money import Commodity
 from wealthbraid.errors import UsageError, ValidationError
-from wealthbraid.services.categorize import Assignment, categorize
+from wealthbraid.services.categorize import Assignment, categorize, parse_assignments
 from wealthbraid.services.importing import fingerprint_rows, import_csv, parse_csv
 from wealthbraid.services.reconcile import reconcile, reconciliation_status
 from wealthbraid.services.review import review_queue
@@ -167,6 +167,32 @@ def test_agent_assignments_need_reasoning_and_valid_lines(bank_book, tmp_path):
     assert operation.data.confidence == 0.55
     queue = review_queue(bank_book.state())
     assert queue["pending_operations"][0]["low_confidence"] is True
+
+
+def test_an_assignment_can_name_the_entry_and_the_proposal_quotes_the_statement(bank_book, tmp_path):
+    """Without a narration, the entry and the recorded inputs are as before."""
+    _import(bank_book, _write(tmp_path))
+    first, second = bank_book.state().unmatched_lines()[:2]
+    texts = {line: bank_book.state().lines[line].description for line in (first, second)}
+    pick = {"account": "Expenses:Coffee", "confidence": 0.9, "rationale": "cafe"}
+    chosen = parse_assignments([{"line": first, **pick, "narration": "Coffee"}, {"line": second, **pick}])
+    operation, _ = categorize(bank_book, actor=AGENT, assignments=chosen, reasoning="r")
+    named, plain = operation.data.changes
+    assert named.data["narration"] == "Coffee"
+    assert named.rationale == f"cafe (confidence 0.90); the statement says {texts[first]!r}"
+    assert plain.data["narration"] == texts[second]
+    assert plain.rationale == "cafe (confidence 0.90)"
+    assert operation.data.inputs["assignments"] == [
+        {"line": first, **pick, "narration": "Coffee"},
+        {"line": second, **pick},
+    ]
+
+
+@pytest.mark.parametrize("narration", ["", "  ", 5, ["x"]])
+def test_an_unusable_narration_is_a_usage_error(narration):
+    """A narration is text or left out."""
+    with pytest.raises(UsageError, match="narration must be text"):
+        parse_assignments([{"line": "lin_x", "account": "A", "narration": narration}])
 
 
 def test_reconcile_reports_difference_explained_by_unmatched_lines(bank_book, tmp_path):

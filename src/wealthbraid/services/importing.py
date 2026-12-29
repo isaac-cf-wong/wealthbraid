@@ -79,19 +79,21 @@ _AMOUNT_PATTERNS = {flag: _amount_pattern(decimal_comma=flag) for flag in (False
 def _parse_decimal(text: str, *, decimal_comma: bool, row: int, column: str) -> Decimal:
     """Parse an amount, accepting thousands separators only in valid groups of three.
 
-    Anything ambiguous (a decimal comma when the profile expects a decimal point,
-    or misplaced group separators) is rejected rather than guessed, so a wrong
-    profile setting can never turn ``1234,50`` into ``123450``.
+    Anything ambiguous (a decimal comma when a decimal point is expected, or
+    misplaced group separators) is rejected rather than guessed, so a wrong
+    setting can never turn ``1234,50`` into ``123450``.
     """
     cleaned = text.strip().replace(" ", "").replace("\u00a0", "")
     negative = cleaned.startswith("(") and cleaned.endswith(")")
     if negative:
         cleaned = cleaned[1:-1]
     if not _AMOUNT_PATTERNS[decimal_comma].fullmatch(cleaned):
-        separator = "decimal comma" if decimal_comma else "decimal point"
-        raise ValidationError(
-            f"row {row}: invalid amount {text!r} in column {column!r} (the profile expects a {separator})"
+        hint = (
+            "expected a decimal comma; for a decimal point, unset decimal_comma or pass --no-decimal-comma"
+            if decimal_comma
+            else "expected a decimal point; for a decimal comma, set decimal_comma or pass --decimal-comma"
         )
+        raise ValidationError(f"row {row}: invalid amount {text!r} in column {column!r} ({hint})")
     normalised = cleaned.replace(".", "").replace(",", ".") if decimal_comma else cleaned.replace(",", "")
     value = Decimal(normalised)
     return -value if negative else value
@@ -145,7 +147,10 @@ def parse_csv(content: bytes, profile: ImportProfile) -> list[ParsedRow]:
             else:
                 date = dt.date.fromisoformat(date_text)
         except ValueError as exc:
-            raise ValidationError(f"row {number}: invalid date {date_text!r}") from exc
+            raise ValidationError(
+                f"row {number}: invalid date {date_text!r} (expected {profile.date_format or 'YYYY-MM-DD'}; "
+                "for another format, set date_format or pass --date-format)"
+            ) from exc
         if profile.amount:
             amount = _parse_decimal(
                 raw.get(profile.amount) or "", decimal_comma=profile.decimal_comma, row=number, column=profile.amount
