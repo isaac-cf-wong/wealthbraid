@@ -130,6 +130,27 @@ def test_ambiguous_separators_are_rejected(text, decimal_comma):
         parse_csv(f"d;a\n2026-01-01;{text}\n".encode(), profile)
 
 
+@pytest.mark.parametrize("name", ["command-line", "mybank"])
+@pytest.mark.parametrize(
+    ("cells", "settings", "expected", "options"),
+    [
+        ("2026-01-01,1.5.0", {}, "a decimal point", ["decimal_comma", "--decimal-comma"]),
+        ("2026-01-01,1.50", {"decimal_comma": True}, "a decimal comma", ["decimal_comma", "--no-decimal-comma"]),
+        ("01/02/2026,1", {}, "YYYY-MM-DD", ["date_format", "--date-format"]),
+        ("2026-01-01,1", {"date_format": "%d/%m/%Y"}, "%d/%m/%Y", ["date_format", "--date-format"]),
+    ],
+)
+def test_a_cell_in_another_format_names_what_was_expected_and_how_to_change_it(
+    name, cells, settings, expected, options
+):
+    with pytest.raises(ValidationError) as error:
+        parse_csv(f"date,amount\n{cells}\n".encode(), ImportProfile(name=name, description=None, **settings))
+    message = str(error.value)
+    assert f"expected {expected};" in message
+    assert all(option in message for option in options)
+    assert "profile" not in message
+
+
 @pytest.mark.parametrize("delimiter", ["", ";;", "\\t", "\n"])
 def test_an_unusable_delimiter_is_a_usage_error(delimiter):
     with pytest.raises(UsageError, match="delimiter"):

@@ -150,7 +150,8 @@ def categorize_command(
         Path | None,
         typer.Option(
             help='JSON file ("-" for stdin): [{"line": "lin_…", "account": "Expenses:…", "confidence": 0.8, '
-            '"rationale": "…"}]. Without it, the book\'s rules are used.'
+            '"rationale": "…"}], each with an optional "narration" in place of the statement\'s text. '
+            "Without it, the book's rules are used."
         ),
     ] = None,
     reasoning: Annotated[str | None, typer.Option(help="Reasoning summary (required with --assignments).")] = None,

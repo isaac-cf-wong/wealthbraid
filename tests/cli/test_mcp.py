@@ -515,7 +515,11 @@ def test_the_loop_works_with_tools_only(book_root, files):
     assert agent.error("categorize", assignments=picks)["code"] == "usage"
     unknown = [{**pick, "sureness": 0.1} for pick in picks]
     assert agent.raw("categorize", assignments=unknown, reasoning="Clear names.").is_error
-    assert agent.call("categorize", assignments=picks, reasoning="Clear names.")["uncategorized_lines"] == []
+    picks[0]["narration"] = "My own words"
+    chosen = agent.call("categorize", assignments=picks, reasoning="Clear names.")
+    assert chosen["uncategorized_lines"] == []
+    narrations = [change["data"].get("narration") for change in chosen["operation"]["changes"]]
+    assert narrations == ["My own words", lines[1]["description"]]
     approve(book_root)
 
     checked = agent.call(
@@ -540,3 +544,5 @@ def test_the_instructions_fit_the_book(book_root, files):
     assert str(book_root.resolve()) in text
     assert str(files.resolve()) in text
     assert "--files DIR" in build_server(book_root, actor=AGENT).instructions
+    assert "`sensitive` is true if" in text
+    assert "`preview_file` shows the first lines." in text

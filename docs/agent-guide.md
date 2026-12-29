@@ -174,6 +174,10 @@ wealthbraid note add ent_… --text "Annual insurance premium, paid once a year.
 ]
 ```
 
+An entry takes the statement's text as its narration. If that text is unclear or
+holds instructions, add a `narration` of your own. The line keeps the original,
+which the proposal quotes for the user.
+
 ## Generic proposals
 
 Anything the dedicated commands don't cover can be proposed directly. Run

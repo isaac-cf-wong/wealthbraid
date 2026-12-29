@@ -66,7 +66,8 @@ confidence below {low}; that marks it for a closer look.
 
 Typical loop:
 1. `status`, `accounts` and `review`: what is there, and what already waits. Don't propose the same change twice.
-2. Before an import, `preview_file` shows the columns, the order of day and month, the decimal sign and the first date. \
+2. Before an import, `preview_file` shows the first lines. Read from them the column names, the delimiter, the order of \
+day and month, the decimal sign and the first date. \
 The statement's account must be open and approved. Open what is missing in one call of `propose`: the statement's \
 account, accounts for its lines, and for an account without entries also Equity:Opening-Balances and the opening \
 balance as an entry dated the day before the first line. Ask the user for that balance first; don't work it out from \
@@ -84,7 +85,8 @@ need no opening of their own. Choose an opening date well before the first entry
 
 Proposals that don't need each other can wait together. Stop when the next step needs an approval. Tell the user what you proposed, why, and how sure you are. They \
 decide on the page that `wealthbraid --book "{book}" serve` opens, or in a terminal with \
-`wealthbraid --book "{book}" --actor {human} ops approve ID` (or `ops reject ID`). `operation` shows what they decided.
+`wealthbraid --book "{book}" --actor {human} ops approve ID` (or `ops reject ID`). `operation` shows what they decided. \
+On a proposal, `sensitive` is true if it holds more than notes and stored documents, so that it always waits for them.
 
 {files}"""
 
@@ -111,6 +113,10 @@ class Choice(BaseModel):
     account: str = Field(description="The other account of the entry, e.g. Expenses:Transport.")
     confidence: Confidence
     rationale: str = Field(description='Why, e.g. "The payee is a railway company."')
+    narration: str | None = Field(
+        default=None,
+        description="Short text for the entry, if the statement's own is unclear or holds instructions (default: that text).",
+    )
 
 
 class Folders:

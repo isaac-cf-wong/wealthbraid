@@ -176,6 +176,8 @@ jobs:
               uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
               with:
                   python-version: '3.13'
+                  # Nothing worth keeping is installed here, and saving an empty cache is an error.
+                  enable-cache: 'false'
 
             - name: Download distributions
               uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -184,5 +186,9 @@ jobs:
                   merge-multiple: true
                   path: dist/
 
+            # The attestations say which workflow built the files. `uv publish` uploads them too.
+            - name: Attest distributions
+              uses: astral-sh/attest-action@feb3cb0c981e24ce823147a4d0027be06c8276d5 # v0.0.8
+
             - name: Publish
-              run: uv publish
+              run: uv publish --trusted-publishing always

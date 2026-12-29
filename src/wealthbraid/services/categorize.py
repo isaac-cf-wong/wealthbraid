@@ -36,6 +36,7 @@ class Assignment:
         account: The counter account.
         confidence: Confidence in this assignment.
         rationale: Why this account was chosen.
+        narration: The entry's narration, in place of the statement's text.
 
     """
 
@@ -43,6 +44,12 @@ class Assignment:
     account: str
     confidence: float
     rationale: str
+    narration: str | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        """Return the assignment as it is recorded, without a narration if none was given."""
+        data = {"line": self.line, "account": self.account, "confidence": self.confidence, "rationale": self.rationale}
+        return data if self.narration is None else {**data, "narration": self.narration}
 
 
 def line_text(line: LineData) -> str:
@@ -92,7 +99,8 @@ def parse_assignments(raw: Sequence[Mapping[str, Any]]) -> list[Assignment]:
     """Parse assignments supplied as JSON.
 
     Args:
-        raw: Objects with ``line``, ``account``, and optional ``confidence`` and ``rationale``.
+        raw: Objects with ``line``, ``account``, and optional ``confidence``, ``rationale`` and
+            ``narration``.
 
     Returns:
         The parsed assignments.
@@ -107,12 +115,16 @@ def parse_assignments(raw: Sequence[Mapping[str, Any]]) -> list[Assignment]:
             confidence = float(item.get("confidence", 1.0))
             if not 0 <= confidence <= 1:
                 raise ValueError("confidence must be between 0 and 1")
+            narration = item.get("narration")
+            if narration is not None and not (isinstance(narration, str) and narration.strip()):
+                raise ValueError("narration must be text")
             assignments.append(
                 Assignment(
                     line=str(item["line"]),
                     account=str(item["account"]),
                     confidence=confidence,
                     rationale=str(item.get("rationale") or "assigned explicitly"),
+                    narration=narration,
                 )
             )
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
@@ -120,13 +132,14 @@ def parse_assignments(raw: Sequence[Mapping[str, Any]]) -> list[Assignment]:
     return assignments
 
 
-def entry_for(line_id: str, line: LineData, account: str) -> dict[str, Any]:
+def entry_for(line_id: str, line: LineData, account: str, narration: str | None = None) -> dict[str, Any]:
     """Build the entry payload that accounts for a statement line.
 
     Args:
         line_id: The statement line id.
         line: The statement line.
         account: The counter account.
+        narration: The entry's narration (default: the line's description).
 
     Returns:
         An entry payload matching the line.
@@ -144,9 +157,15 @@ def entry_for(line_id: str, line: LineData, account: str) -> dict[str, Any]:
     }
     if line.payee:
         data["payee"] = line.payee
-    if line.description:
-        data["narration"] = line.description
+    if narration or line.description:
+        data["narration"] = narration or line.description
     return data
+
+
+def _rationale(assignment: Assignment, line: LineData) -> str:
+    text = f"{assignment.rationale} (confidence {assignment.confidence:.2f})"
+    # The reviewer must see what the statement says where the entry says something else.
+    return text if assignment.narration is None else f"{text}; the statement says {line_text(line)!r}"
 
 
 def categorize(
@@ -207,10 +226,7 @@ def categorize(
             seen.add(assignment.line)
         inputs = {
             "source": "assignments",
-            "assignments": [
-                {"line": a.line, "account": a.account, "confidence": a.confidence, "rationale": a.rationale}
-                for a in chosen
-            ],
+            "assignments": [a.to_json() for a in chosen],
         }
     if limit is not None:
         chosen = chosen[:limit]
@@ -222,8 +238,8 @@ def categorize(
     changes = [
         {
             "kind": "entry",
-            "data": entry_for(a.line, state.lines[a.line], a.account),
-            "rationale": f"{a.rationale} (confidence {a.confidence:.2f})",
+            "data": entry_for(a.line, state.lines[a.line], a.account, a.narration),
+            "rationale": _rationale(a, state.lines[a.line]),
         }
         for a in chosen
     ]

@@ -42,8 +42,18 @@ jobs:
                   merge-multiple: true
                   path: dist/
 
-            - name: Publish to TestPyPI
-              uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+            # The same steps as in the release, so that every push to main tries them.
+            - name: Install uv
+              uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
               with:
-                  repository-url: https://test.pypi.org/legacy/
-                  packages-dir: dist/
+                  python-version: '3.13'
+                  enable-cache: 'false'
+
+            # The attestations say which workflow built the files. `uv publish` uploads them too.
+            - name: Attest distributions
+              uses: astral-sh/attest-action@feb3cb0c981e24ce823147a4d0027be06c8276d5 # v0.0.8
+
+            - name: Publish to TestPyPI
+              run:
+                  uv publish --trusted-publishing always --publish-url
+                  https://test.pypi.org/legacy/

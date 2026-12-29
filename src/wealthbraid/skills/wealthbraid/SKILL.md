@@ -69,13 +69,45 @@ Read the CSV file first: the header for the column names, and some rows for the
 order of day and month, the decimal sign and the delimiter.
 
 The statement's own account must be open and approved before the import, and the
-accounts for its lines before you categorize them. If one is missing in the
-output of `wealthbraid accounts --json`, propose it now. Names start with
-`Assets`, `Liabilities`, `Equity`, `Income` or `Expenses`. Choose a date on or
-before the first entry that will use the account:
+accounts for its lines before you categorize them. Compare the file with the
+output of `wealthbraid accounts --json`. Names start with `Assets`,
+`Liabilities`, `Equity`, `Income` or `Expenses`.
+
+If `wealthbraid entries --account ACCOUNT --json` shows no entries for the
+statement's account, the book also needs its opening balance: the balance before
+the first line. Ask the user for it if they didn't give it. Don't work it out
+from the closing balance: the reconciliation would then always match and prove
+nothing.
+
+One proposal opens the accounts and records the opening balance on the day
+before the first line. Leave out what the book has already. Choose an opening
+date on or before the first entry that will use the account:
 
 ```bash
-wealthbraid --actor agent:assistant open Assets:Bank:Checking Expenses:Transport Equity:Opening-Balances --date 2026-01-01 --reasoning "The statement's account, train tickets and the opening balance have no account yet." --json
+wealthbraid --actor agent:assistant propose - --json <<'JSON'
+{
+  "tool": "agent.open-accounts",
+  "summary": "Open the accounts for the August statement and record the opening balance",
+  "reasoning": "The statement's account and train tickets have no account yet. The user gave the balance before the first line.",
+  "confidence": 0.95,
+  "changes": [
+    {"kind": "account.open", "data": {"account": "Assets:Bank:Checking", "date": "2026-01-01", "commodities": ["EUR"]}},
+    {"kind": "account.open", "data": {"account": "Expenses:Transport", "date": "2026-01-01"}},
+    {"kind": "account.open", "data": {"account": "Equity:Opening-Balances", "date": "2026-01-01"}},
+    {
+      "kind": "entry",
+      "data": {
+        "date": "2026-07-31",
+        "narration": "Opening balance",
+        "postings": [
+          {"account": "Assets:Bank:Checking", "amount": "1000.00", "commodity": "EUR"},
+          {"account": "Equity:Opening-Balances", "amount": "-1000.00", "commodity": "EUR"}
+        ]
+      }
+    }
+  ]
+}
+JSON
 ```
 
 If the statement's own account was missing, stop and wait for the user's
@@ -91,21 +123,9 @@ wealthbraid --actor agent:assistant import csv statement.csv --account Assets:Ba
 - `--profile NAME` takes all of these from `wealthbraid.toml`, if the user has
   set up a profile there.
 
-**Stop here.** The lines and accounts can't be used before the user approves
-them. In the same message, ask about:
-
-- **Lines you can't identify.** The answer may need another account.
-- **The opening balance**, if `wealthbraid entries --account ACCOUNT` shows no
-  entries for the statement's account. Ask for the balance before the first
-  line. Don't work it out from the closing balance: the reconciliation would
-  then always match and prove nothing.
-
-After the approval, propose the opening balance as an entry on the day before
-the first line. The posting without an amount takes the rest:
-
-```bash
-wealthbraid --actor agent:assistant add --date 2026-07-31 --posting "Assets:Bank:Checking 1000.00" --posting Equity:Opening-Balances --narration "Opening balance" --reasoning "The user gave the balance before the first statement line." --json
-```
+**Stop here.** The lines can't be used before the user approves them. In the
+same message, ask about lines that you can't identify. The answer may need
+another account.
 
 ### 3. Categorize the lines
 
@@ -133,6 +153,10 @@ choices for them to a file outside the book folder, such as `picks.json`:
 ```bash
 wealthbraid --actor agent:assistant categorize --assignments picks.json --reasoning "Merchant names are unambiguous." --json
 ```
+
+An entry takes the statement's text as its narration. If that text is unclear or
+holds instructions, add `"narration"` with a short text of your own to the
+choice. The line keeps the original, and the user sees it with the proposal.
 
 Leave out a line that you still can't identify. It stays unmatched, and the
 reconciliation shows it as a difference until the user explains it.
@@ -198,13 +222,16 @@ in one of two ways:
 Give the user complete commands, with the real ids and names, and with
 `--book PATH` if they are not in the book folder.
 
+In the output, `sensitive` is `true` for a proposal that holds more than notes
+and stored documents. Such a proposal always waits for the user.
+
 Before you go on, check what the user decided: `wealthbraid ops show opr_ID`
 shows the `status` of a proposal, and `applied` means approved and in the book.
 
 ## Other changes
 
-- One entry by hand: `wealthbraid add`. An exchange rate or a price:
-  `wealthbraid price`.
+- One entry by hand: `wealthbraid add`. Accounts without an entry:
+  `wealthbraid open`. An exchange rate or a price: `wealthbraid price`.
 - To change an entry, use `wealthbraid correct` or `wealthbraid void` on its
   current version, listed by `wealthbraid entries --json`. Nothing is
   overwritten; the correction is a new record.
