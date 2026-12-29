@@ -243,6 +243,32 @@ def test_a_misspelled_argument_is_refused(funded_book):
     assert "account" in error["message"]
 
 
+@pytest.mark.parametrize(
+    ("tool", "arguments", "named"),
+    [
+        ("report_networth", {}, "as_of"),
+        ("report_balances", {"account": 5}, "account"),
+        ("add_note", {"subjects": ["ent_x"], "text": "t", "confidence": 2}, "confidence"),
+        ("categorize", {"assignments": [{"line": "lin_x", "other": "A"}], "reasoning": "r"}, "assignments.0.account"),
+    ],
+)
+def test_a_missing_or_malformed_argument_is_a_usage_error(funded_book, tool, arguments, named):
+    error = Agent(funded_book.root).error(tool, **arguments)
+    assert error["code"] == "usage"
+    assert f"{named}: " in error["message"]
+
+
+def test_an_unexpected_failure_is_logged_and_says_nothing_more(funded_book, monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise RuntimeError("private detail")
+
+    monkeypatch.setattr(Book, "state", fail)
+    result = Agent(funded_book.root).raw("accounts")
+    assert result.is_error
+    assert "private detail" not in result.content[0].text
+    assert "private detail" in caplog.text
+
+
 # --- Files ---------------------------------------------------------------------------------------
 
 

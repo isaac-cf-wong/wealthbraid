@@ -97,6 +97,13 @@ def _parse_decimal(text: str, *, decimal_comma: bool, row: int, column: str) -> 
     return -value if negative else value
 
 
+def _reader(text: str, delimiter: str) -> csv.DictReader:
+    try:
+        return csv.DictReader(io.StringIO(text), delimiter=delimiter)
+    except (TypeError, ValueError) as exc:
+        raise UsageError(f"the delimiter must be one character, such as ; or a tab, got {delimiter!r}") from exc
+
+
 def parse_csv(content: bytes, profile: ImportProfile) -> list[ParsedRow]:
     """Parse a CSV statement with a column mapping.
 
@@ -118,7 +125,7 @@ def parse_csv(content: bytes, profile: ImportProfile) -> list[ParsedRow]:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise ValidationError(f"statement is not valid UTF-8: {exc}") from exc
-    reader = csv.DictReader(io.StringIO(text), delimiter=profile.delimiter)
+    reader = _reader(text, profile.delimiter)
     headers = reader.fieldnames or []
     required = [profile.date, *(c for c in (profile.amount, profile.debit, profile.credit) if c)]
     optional = [c for c in (profile.description, profile.payee, profile.external_id) if c]

@@ -86,8 +86,9 @@ form; see its documentation for where it belongs:
 - **`--files DIR`** names a folder whose files the agent may read, import, or
   store as evidence, with everything below it. Repeat it for more folders.
   Without it, the agent can read no file. A path or link that leads out of the
-  folders is refused. Name a folder that holds only statements and receipts,
-  since the agent can also store other files that it finds there in the book.
+  folders is refused. Name a folder that only you can write to and that holds
+  only statements and receipts, since the agent can also store other files that
+  it finds there in the book.
 - **Another book:** add a second server with its own name and `--book`.
 - **Update:** upgrade wealthbraid and restart the agent's program.
 - **Remove:** delete the entry from the settings.
@@ -98,8 +99,9 @@ The tools that read are `status`, `accounts`, `entries`, `lines`, `evidence`,
 `preview_file`, which shows the first lines of a statement. The tools that
 propose are `import_csv`, `add_evidence`, `categorize`, `reconcile`, `add_note`
 and `propose`. Apart from `preview_file`, each answers with the JSON of the
-matching command. An error is the same object as there. Approve in the web UI or
-with `wealthbraid ops approve`, as always.
+matching command. A refused request gives the same error object as there; only
+an unexpected failure gives plain text. Approve in the web UI or with
+`wealthbraid ops approve`, as always.
 
 What the server does not do:
 

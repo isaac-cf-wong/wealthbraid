@@ -8,7 +8,7 @@ import pytest
 from conftest import AGENT, HUMAN, open_accounts
 
 from wealthbraid.book.config import ImportProfile
-from wealthbraid.errors import ValidationError
+from wealthbraid.errors import UsageError, ValidationError
 from wealthbraid.services.importing import fingerprint_rows, import_csv, parse_csv
 
 REF = ImportProfile(name="ref", date="Date", amount="Amount", description="Description", external_id="Ref")
@@ -128,3 +128,9 @@ def test_ambiguous_separators_are_rejected(text, decimal_comma):
     )
     with pytest.raises(ValidationError, match="invalid amount"):
         parse_csv(f"d;a\n2026-01-01;{text}\n".encode(), profile)
+
+
+@pytest.mark.parametrize("delimiter", ["", ";;", "\\t", "\n"])
+def test_an_unusable_delimiter_is_a_usage_error(delimiter):
+    with pytest.raises(UsageError, match="delimiter"):
+        parse_csv(b"date,amount\n2026-01-01,1\n", ImportProfile(name="p", description=None, delimiter=delimiter))
