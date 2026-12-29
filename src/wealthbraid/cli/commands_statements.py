@@ -74,7 +74,7 @@ def evidence_add_dir_command(
     pattern: Annotated[
         str,
         typer.Option(
-            help="The form of the file names: YYYY is a year, MM a month, * any text, ? one character. "
+            help="The form of the file names: YYYY is a year, MM a month (in capitals), * any text, ? one character. "
             "Without a dot in it, any extension may follow."
         ),
     ] = "YYYYMM",
@@ -120,7 +120,8 @@ def evidence_coverage_command(
 ) -> None:
     """Show which months the recorded statements of each source cover, and which are missing.
 
-    The month comes from the file name, such as 202501.pdf or bank-2025-01-31.csv.
+    The month comes from the file name, such as 202501.pdf or bank-2025-01-31.csv. Any number of that form counts,
+    so an account number such as 202501 is taken for a month too.
     """
     data: dict[str, Any] = {"sources": coverage(read_state(at))}
     if write:

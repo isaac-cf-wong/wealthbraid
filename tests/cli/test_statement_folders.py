@@ -151,6 +151,17 @@ def test_a_file_that_may_not_be_read_does_not_stop_the_others(folder, run):
         ("bank-YYYY-MM-??.*", ["bank-2025-01-31.pdf"], ["bank-2025-01.pdf", "bank-2025-13-31.pdf"]),
         ("*.pdf", ["anything.pdf"], ["anything.csv"]),
         ("a+b YYYY", ["a+b 2025.pdf"], ["aab 2025.pdf", "a+b MM.pdf"]),
+        ("SUMMER-YYYY.pdf", ["SUMMER-2025.pdf", "summer-2025.pdf"], ["SU01ER-2025.pdf"]),
+        ("COMM-MM-YYYY", ["COMM-01-2025.pdf"], ["CO01-01-2025.pdf", "COMM-MM-2025.pdf"]),
+        ("BANKYYYYMMX", ["BANK202501X.pdf"], ["BANK202513X.pdf"]),
+        ("MMYYYY", ["012025.pdf"], ["132025.pdf", "202501.pdf"]),
+        ("bankMM_YY", ["bank01_YY.pdf"], ["bank01_25.pdf", "bankMM_YY.pdf"]),
+        ("yyyymm", ["yyyymm.pdf"], ["202501.pdf"]),
+        ("[MM]YYYY", ["[01]2025.pdf"], ["M2025.pdf", "012025.pdf"]),
+        ("[YYYY-MM", ["[2025-01.pdf"], ["2025-01.pdf"]),
+        ("[!a]*", ["[!a]b.pdf"], ["b.pdf"]),
+        ("(YYYY|MM)", ["(2025|01).pdf"], ["2025.pdf", "01.pdf"]),
+        ("*" * 40 + "YYYY" + "*x" * 40, ["2025" + "x" * 200 + ".pdf"], ["2025" + "y" * 200 + ".pdf"]),
     ],
 )
 def test_the_pattern_covers_the_whole_name(pattern, fits, others):

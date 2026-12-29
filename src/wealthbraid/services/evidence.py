@@ -13,6 +13,8 @@ from wealthbraid.book.state import BookState
 from wealthbraid.errors import NotFoundError, UsageError, ValidationError
 
 _MONTH = re.compile(r"(?<![0-9])((?:19|20)[0-9]{2})[-_.]?(0[1-9]|1[0-2])(?:[-_.]?(?:0[1-9]|[12][0-9]|3[01]))?(?![0-9])")
+# The year and the month in the form of a file name. The MM in a word such as SUMMER is not a month.
+_PLACEHOLDER = re.compile(r"YYYY|(?<=YYYY)MM|(?<![A-Z])MM(?![A-Z])|(?<![A-Z])MM(?=YYYY)")
 _START = "<!-- wealthbraid evidence coverage: start -->"
 _END = "<!-- wealthbraid evidence coverage: end -->"
 
@@ -87,8 +89,10 @@ def name_pattern(pattern: str) -> re.Pattern[str]:
 
     Args:
         pattern: A name in which ``YYYY`` stands for a year, ``MM`` for a month,
-            ``*`` for any text and ``?`` for one character. Without a dot in it,
-            any extension may follow. Upper and lower case are the same.
+            ``*`` for any text and ``?`` for one character. The letters are
+            capitals, and an ``MM`` inside a word in capitals is part of that
+            word. Everything else stands for itself, in upper or lower case.
+            Without a dot in the pattern, any extension may follow.
 
     Returns:
         The expression for the whole name.
@@ -99,11 +103,12 @@ def name_pattern(pattern: str) -> re.Pattern[str]:
     """
     if not pattern:
         raise UsageError("the pattern is empty")
-    # The two placeholders have no special characters, so they are still there after the translation.
-    parts = [pattern] if "." in pattern else [pattern, f"{pattern}.*"]
+    # Neither a pattern nor a file name can hold a null character, so it marks the placeholders for the translation.
+    marked = _PLACEHOLDER.sub(lambda found: f"\0{found[0][0]}", pattern.replace("[", "[[]"))
+    parts = [marked] if "." in marked else [marked, f"{marked}.*"]
     expression = "|".join(fnmatch.translate(part) for part in parts)
     return re.compile(
-        expression.replace("YYYY", "(?:19|20)[0-9][0-9]").replace("MM", "(?:0[1-9]|1[0-2])"), re.IGNORECASE
+        expression.replace("\0Y", "(?:19|20)[0-9][0-9]").replace("\0M", "(?:0[1-9]|1[0-2])"), re.IGNORECASE
     )
 
 
