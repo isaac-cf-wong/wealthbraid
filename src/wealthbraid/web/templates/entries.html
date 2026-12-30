@@ -10,6 +10,8 @@
       {% for a in accounts %}<option {% if account == a %}selected{% endif %}>{{ a }}</option>{% endfor %}
     </select>
   </label>
+  <label>From <input type="date" name="start" value="{{ start or "" }}"></label>
+  <label>To <input type="date" name="end" value="{{ end or "" }}"></label>
   <button class="btn">Filter</button>
 </form>
 <div class="table-wrap">

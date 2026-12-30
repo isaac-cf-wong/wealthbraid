@@ -1,9 +1,17 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m %}
+{% import "_chart.html" as c %}
 {% block title %}Overview{% endblock %}
+{% block scripts %}<script src="/static/charts.js" defer></script>{% endblock %}
+{% block actions %}<a class="btn" href="/dashboard">Customize</a>{% endblock %}
 {% block content %}
 <p class="lede">As of {{ today }} · {{ state.records | length }} records · head {{ m.record_link(state.head.id) if state.head else "—" }}</p>
+{% for problem in problems %}<div class="warning" role="status">{{ problem }}</div>{% endfor %}
 
+<div class="widgets">
+{% for widget in widgets %}
+  <section class="widget{% if widget.width == "full" %} full{% endif %}{% if widget.type != "figures" %} card{% endif %}" aria-label="{{ widget.title }}">
+  {% if widget.type == "figures" %}
 <div class="stats">
   <div class="stat">
     <div class="label">Net worth ({{ worth.currency }})</div>
@@ -21,7 +29,7 @@
   <a class="stat {{ 'attention' if queue.counts.unmatched_lines }}" href="/lines"><div class="label">Unmatched statement lines</div><div class="value">{{ queue.counts.unmatched_lines }}</div></a>
   <a class="stat {{ 'attention' if queue.counts.reconciliation_exceptions or queue.counts.issues }}" href="/reconciliations"><div class="label">Exceptions</div><div class="value">{{ queue.counts.reconciliation_exceptions + queue.counts.issues }}</div></a>
 </div>
-
+  {% elif widget.type == "recent" %}
 <h2>Recent activity</h2>
 {% if recent %}
 <div class="table-wrap">
@@ -41,6 +49,14 @@
   </table>
 </div>
 {% else %}
-<div class="card empty"><strong>An empty book</strong>Open accounts and import a statement with the CLI: <code>wealthbraid open …</code>, <code>wealthbraid import csv …</code></div>
+<div class="empty"><strong>An empty book</strong>Open accounts and import a statement with the CLI: <code>wealthbraid open …</code>, <code>wealthbraid import csv …</code></div>
 {% endif %}
+  {% else %}
+{{ c.chart(widget) }}
+  {% endif %}
+  </section>
+{% else %}
+  <div class="card empty widget full"><strong>Nothing is shown here yet</strong><a href="/dashboard">Choose what the overview shows</a></div>
+{% endfor %}
+</div>
 {% endblock %}

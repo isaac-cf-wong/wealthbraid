@@ -61,11 +61,13 @@ from wealthbraid.book.book import Book
 from wealthbraid.book.state import BookState, OperationState
 from wealthbraid.book.verify import verify_book
 from wealthbraid.errors import StorageError, WealthbraidError
+from wealthbraid.services import charts, dashboard
 from wealthbraid.services.categorize import Assignment, categorize
 from wealthbraid.services.explain import explain_change, trace
 from wealthbraid.services.reconcile import reconciliation_status
 from wealthbraid.services.reports import balances, cashflow, income_statement, net_worth
 from wealthbraid.services.review import review_queue
+from wealthbraid.web.charts import draw
 
 _HERE = Path(__file__).parent
 _LOG = logging.getLogger(__name__)
@@ -230,6 +232,86 @@ def operation_view(state: BookState, operation: OperationState) -> dict[str, Any
         "decision": operation.decision.to_json() if operation.decision else None,
         "results": operation.results,
     }
+
+
+def _chart(widget: dashboard.Widget, source: charts.Source) -> charts.Chart:
+    """Return the numbers of a widget that is a chart."""
+    time = {"period": widget.period}
+    limited = {**time, "account": widget.account}
+    make, limits = {
+        "net-worth": (charts.net_worth_over_time, time),
+        "income-spending": (charts.income_and_spending, time),
+        "spending-category": (charts.spending_by_category, limited),
+        "spending-trend": (charts.spending_trend, limited),
+        "month-average": (charts.month_against_average, limited),
+        "savings-rate": (charts.savings_rate, time),
+        "assets": (charts.assets_by_account, {}),
+        "account-balance": (charts.account_balance, limited),
+        "holdings": (charts.holdings_by_commodity, {}),
+    }[widget.type]
+    return make(source, **limits)
+
+
+def widget_view(widget: dashboard.Widget, source: charts.Source) -> dict[str, Any]:
+    """Prepare a widget of the overview for display.
+
+    Args:
+        widget: The widget.
+        source: What charts are drawn from.
+
+    Returns:
+        A template-friendly dictionary. A chart that cannot be drawn says why, and the others are unaffected.
+
+    """
+    kind = widget.kind
+    limit = widget.account if kind.account is not None else None
+    view: dict[str, Any] = {
+        "type": widget.type,
+        "width": widget.width,
+        "title": f"{kind.title}: {limit}" if limit else kind.title,
+        "period": charts.PERIODS[widget.period] if kind.period else None,
+    }
+    if widget.type not in ("figures", "recent"):
+        try:
+            view["chart"] = draw(_chart(widget, source), widget.width)
+        except WealthbraidError as exc:
+            view["error"] = str(exc)
+    return view
+
+
+def _changed_layout(
+    widgets: list[dashboard.Widget], action: str, new: str
+) -> tuple[list[dashboard.Widget], tuple[int, str]]:
+    """Carry out one step of customizing, without saving it.
+
+    Args:
+        widgets: The widgets, in order.
+        action: ``add``, ``reset``, or ``up``, ``down`` or ``remove`` with the number of a widget, as in ``up:2``.
+        new: The type of the widget to add.
+
+    Returns:
+        The widgets, and the button that gets the focus: the number of its widget, and its step.
+
+    Raises:
+        HTTPException: If there is no such step or no such widget.
+
+    """
+    name, _, number = action.partition(":")
+    if action == "reset":
+        return list(dashboard.DEFAULT), (0, "down")
+    if action == "add" and new in dashboard.KINDS and len(widgets) < dashboard.MOST_WIDGETS:
+        width = "full" if new in ("figures", "recent") else "half"
+        return [*widgets, dashboard.Widget(new, width)], (len(widgets), "up" if widgets else "remove")
+    if name not in ("up", "down", "remove") or number not in map(str, range(len(widgets))):
+        raise HTTPException(422, f"cannot carry out {action!r}")
+    at = int(number)
+    widget = widgets.pop(at)
+    if name == "remove":
+        return widgets, (min(at, len(widgets) - 1), "remove")
+    to = max(at - 1, 0) if name == "up" else min(at + 1, len(widgets))
+    widgets.insert(to, widget)
+    # At either end the button that was used is switched off, so the opposite one gets the focus.
+    return widgets, (to, "down" if to == 0 else "up" if to == len(widgets) - 1 else name)
 
 
 def _configure_django() -> None:
@@ -429,6 +511,8 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
         state = book.state()
         today = dt.datetime.now().astimezone().date()
         month_start, month_end = _month_bounds(today)
+        widgets, problems = dashboard.read(book.root)
+        source = charts.Source(state, book.config.currency, today)
         recent = sorted(state.operations.values(), key=lambda op: op.record.seq, reverse=True)[:8]
         return render(
             request,
@@ -440,8 +524,53 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
                 "month": cashflow(state, start=month_start, end=month_end, currency=book.config.currency)["total"],
                 "queue": review_queue(state),
                 "recent": [operation_view(state, op) for op in recent],
+                "widgets": [widget_view(widget, source) for widget in widgets],
+                "problems": problems,
             },
         )
+
+    def customize_page(request: Request, widgets: Sequence[dashboard.Widget], **context: Any) -> HTML:
+        state = book.state()
+        names = account_prefixes(state.accounts)
+        return render(
+            request,
+            "dashboard.html",
+            {
+                "state": state,
+                "widgets": widgets,
+                "kinds": dashboard.KINDS,
+                "widths": dashboard.WIDTHS,
+                "periods": charts.PERIODS,
+                "accounts": {
+                    "": names,
+                    charts.EXPENSES: [name for name in names if name.startswith(f"{charts.EXPENSES}:")],
+                },
+                "is_full": len(widgets) >= dashboard.MOST_WIDGETS,
+                "problems": (),
+                "focus": None,
+                **context,
+            },
+        )
+
+    @app.get("/dashboard")
+    def customize(request: Request) -> HTML:
+        widgets, problems = dashboard.read(book.root)
+        return customize_page(request, widgets, problems=problems)
+
+    @app.post("/dashboard")
+    def change_dashboard(request: Request) -> Any:
+        # The form holds the whole layout. Every step but "save" only returns the form with the change made.
+        form = _form(request)
+        fields = [form.get(name, []) for name in ("type", "width", "period", "account")]
+        if len({len(values) for values in fields}) != 1:
+            raise HTTPException(422, "every widget needs a type, a width, a period and an account")
+        widgets = list(dashboard.from_fields(zip(*fields, strict=True)))
+        action = _field(form, "action")
+        if action == "save":
+            dashboard.write(book.root, widgets)
+            return Redirect("/", status_code=303)
+        widgets, focus = _changed_layout(widgets, action, _field(form, "new", ""))
+        return customize_page(request, widgets, focus=focus)
 
     def review_page(
         request: Request, *, error: str | None = None, leftover: Sequence[Path] = (), status_code: int = 200
@@ -570,17 +699,29 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
     @app.get("/entries")
     def entries(request: Request) -> HTML:
         account = request.query.get("account")
+        first = _parse_date(request.query.get("start"), dt.date.min)
+        last = _parse_date(request.query.get("end"), dt.date.max)
         state = book.state()
         rows = [
             version
             for version in reversed(state.sorted_entries())
-            if not account
-            or any(p.account == account or p.account.startswith(account + ":") for p in version.data.postings)
+            if first <= version.data.date <= last
+            and (
+                not account
+                or any(p.account == account or p.account.startswith(account + ":") for p in version.data.postings)
+            )
         ]
         return render(
             request,
             "entries.html",
-            {"state": state, "entries": rows[:500], "account": account, "accounts": sorted(state.accounts)},
+            {
+                "state": state,
+                "entries": rows[:500],
+                "account": account,
+                "accounts": account_prefixes(state.accounts),
+                "start": request.query.get("start"),
+                "end": request.query.get("end"),
+            },
         )
 
     @app.get("/trace/{record_id}")

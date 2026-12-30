@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/theme.js"></script>
   <script src="/static/htmx.min.js" defer></script>
+  {% block scripts %}{% endblock %}
 </head>
 <body>
 <div class="shell">
@@ -34,7 +35,7 @@
     </div>
   </aside>
   <div class="main">
-    <header class="topbar">{% block crumbs %}{% endblock %}<h1>{% block heading %}{{ self.title() }}{% endblock %}</h1></header>
+    <header class="topbar">{% block crumbs %}{% endblock %}<h1>{% block heading %}{{ self.title() }}{% endblock %}</h1>{% block actions %}{% endblock %}</header>
     <main class="content">
       {% block content %}{% endblock %}
     </main>

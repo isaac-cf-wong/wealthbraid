@@ -1,5 +1,5 @@
 /* wealthbraid — local review UI. No external assets.
-   Neutral surfaces; colour only for status, warnings, and who acted.
+   Neutral surfaces; colour only for status, warnings, who acted, and charts.
    Separate with whitespace first, then a background shift, then a hairline. */
 
 :root {
@@ -26,6 +26,16 @@
     --agent: light-dark(oklch(0.58 0.16 300), oklch(0.74 0.13 300));
     --human: light-dark(oklch(0.58 0.14 250), oklch(0.74 0.12 250));
     --focus: light-dark(oklch(0.55 0.16 250), oklch(0.72 0.13 250));
+
+    /* Charts: neighbours in this order stay apart for colour-blind readers too. 0 is the rest. */
+    --s0: light-dark(#a3a3a3, #6f6f6f);
+    --s1: light-dark(#257de0, #338ced);
+    --s2: light-dark(#f47230, #e76624);
+    --s3: light-dark(#00b894, #00a888);
+    --s4: light-dark(#f2a600, #d28e05);
+    --s5: light-dark(#ee7fac, #e24d8b);
+    --s6: light-dark(#008a17, #0aac23);
+    --s7: light-dark(#6a4ce2, #9887ef);
 
     --r-sm: 6px;
     --r: 10px;
@@ -225,7 +235,7 @@ button.nav-item {
     color: var(--fg);
 }
 h1 {
-    margin: 0;
+    margin: 0 auto 0 0;
     min-width: 0;
     overflow: hidden;
     color: var(--fg);
@@ -339,6 +349,319 @@ a.stat:hover {
 }
 .grid-2 > .card {
     margin-top: 0;
+}
+
+/* ---------- overview: widgets and charts ---------- */
+
+.widgets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+.widget.card {
+    margin: 0;
+}
+.widget.full {
+    grid-column: 1 / -1;
+}
+.widget h2 {
+    margin: 0 0 2px;
+    padding: 0;
+    border: none;
+}
+.about,
+.note {
+    margin: 0 0 12px;
+    color: var(--muted);
+    font-size: 12.5px;
+}
+.about strong {
+    color: var(--fg);
+    font-weight: 600;
+}
+.note {
+    margin: 8px 0 0;
+}
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    margin-bottom: 10px;
+    color: var(--fg-2);
+    font-size: 12.5px;
+}
+.key {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.key svg {
+    flex: none;
+}
+.s0 {
+    fill: var(--s0);
+}
+.l0 {
+    stroke: var(--s0);
+}
+.k0 {
+    background: var(--s0);
+}
+.s1 {
+    fill: var(--s1);
+}
+.l1 {
+    stroke: var(--s1);
+}
+.k1 {
+    background: var(--s1);
+}
+.s2 {
+    fill: var(--s2);
+}
+.l2 {
+    stroke: var(--s2);
+}
+.k2 {
+    background: var(--s2);
+}
+.s3 {
+    fill: var(--s3);
+}
+.l3 {
+    stroke: var(--s3);
+}
+.k3 {
+    background: var(--s3);
+}
+.s4 {
+    fill: var(--s4);
+}
+.l4 {
+    stroke: var(--s4);
+}
+.k4 {
+    background: var(--s4);
+}
+.s5 {
+    fill: var(--s5);
+}
+.l5 {
+    stroke: var(--s5);
+}
+.k5 {
+    background: var(--s5);
+}
+.s6 {
+    fill: var(--s6);
+}
+.l6 {
+    stroke: var(--s6);
+}
+.k6 {
+    background: var(--s6);
+}
+.s7 {
+    fill: var(--s7);
+}
+.l7 {
+    stroke: var(--s7);
+}
+.k7 {
+    background: var(--s7);
+}
+.plot {
+    position: relative;
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 8px;
+}
+.plot > svg {
+    display: block;
+    width: 100%;
+    overflow: visible;
+}
+.plot text {
+    fill: var(--muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+.axis text {
+    text-anchor: end;
+}
+.tick {
+    text-anchor: middle;
+}
+.grid {
+    stroke: var(--line);
+}
+.zero {
+    stroke: var(--field-line);
+}
+.line {
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+}
+.dot {
+    stroke: var(--surface);
+    stroke-width: 2;
+}
+.band rect {
+    fill: transparent;
+}
+.band line {
+    stroke: transparent;
+}
+.band .dot {
+    opacity: 0;
+}
+.band:hover rect,
+.band:focus-visible rect {
+    fill: color-mix(in oklch, var(--fg) 6%, transparent);
+}
+.band:hover line,
+.band:focus-visible line {
+    stroke: var(--muted);
+}
+.band:hover .dot,
+.band:focus-visible .dot {
+    opacity: 1;
+}
+.band:focus-visible {
+    outline: none;
+}
+.band:focus-visible rect {
+    stroke: var(--focus);
+    stroke-width: 2;
+}
+.tip {
+    position: absolute;
+    top: 0;
+    z-index: 2;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    font-size: 12.5px;
+    pointer-events: none;
+    white-space: nowrap;
+}
+.tip-title {
+    margin-bottom: 2px;
+    color: var(--muted);
+}
+.tip-row {
+    display: grid;
+    grid-template-columns: 10px auto 1fr;
+    align-items: center;
+    gap: 6px;
+}
+.tip-row strong {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+.tip-key {
+    height: 2px;
+}
+.bars,
+.shares {
+    display: grid;
+    gap: 6px 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.bars {
+    grid-template-columns: fit-content(40%) minmax(40px, 1fr) auto;
+}
+.bars li,
+.shares li {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+}
+.bar-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.bar,
+.split {
+    display: block;
+    width: 100%;
+}
+.bar {
+    overflow: visible;
+}
+.mark {
+    fill: var(--fg);
+}
+.split {
+    margin-bottom: 12px;
+    border-radius: 4px;
+}
+.gap {
+    fill: var(--surface);
+}
+.shares {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.numbers {
+    margin-top: 10px;
+    font-size: 12.5px;
+}
+.numbers summary {
+    width: fit-content;
+    color: var(--muted);
+    cursor: pointer;
+}
+.numbers td,
+.numbers th {
+    padding: 5px 8px;
+}
+.layout {
+    display: grid;
+    gap: 10px;
+    margin: 0 0 14px;
+    padding: 0;
+    list-style: none;
+}
+.layout .card {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) auto auto;
+    align-items: center;
+    gap: 12px 20px;
+    margin: 0;
+}
+.layout .empty {
+    display: block;
+}
+.layout-name span {
+    display: block;
+}
+.layout .filters,
+.card.filters {
+    margin-bottom: 0;
+}
+.card.filters label {
+    max-width: 100%;
+}
+.layout-steps {
+    display: flex;
+    gap: 6px;
+}
+.card.filters + .decide {
+    margin-top: 14px;
+    border: none;
+    padding: 0;
 }
 
 /* ---------- tables ---------- */
@@ -609,6 +932,10 @@ td a.mono {
     padding: 8px 12px;
     border-radius: var(--r-sm);
 }
+.warning + .warning,
+.warning + .widgets {
+    margin-top: 10px;
+}
 .warning {
     background: var(--warn-soft);
     color: var(--warn);
@@ -661,6 +988,13 @@ input[type='checkbox'] {
     font-weight: 500;
     cursor: pointer;
 }
+a.btn {
+    text-decoration: none;
+}
+.btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
 .btn:hover {
     background: var(--hover);
     color: var(--fg);
@@ -685,6 +1019,7 @@ input[type='checkbox'] {
 }
 .filters label {
     display: grid;
+    grid-template-columns: minmax(0, auto);
     gap: 4px;
     min-width: 0;
     color: var(--muted);
@@ -809,7 +1144,9 @@ input[type='checkbox'] {
         padding: 16px 16px 48px;
     }
     .grid-2,
-    .diff {
+    .diff,
+    .widgets,
+    .layout .card {
         grid-template-columns: minmax(0, 1fr);
     }
     .grid-2 {
