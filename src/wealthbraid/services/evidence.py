@@ -256,6 +256,7 @@ def _replace(path: Path, content: bytes) -> None:
         if exists:
             old, new = path.stat(), draft.stat()
             if (old.st_uid, old.st_gid) != (new.st_uid, new.st_gid):  # Always the same on Windows.
+                draft.chmod(0)  # The new owner may be someone who may not read the document.
                 os.chown(draft, old.st_uid, old.st_gid)
             shutil.copymode(path, draft)
         draft.replace(path)

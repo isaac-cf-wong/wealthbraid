@@ -399,3 +399,27 @@ def test_a_document_whose_group_cannot_be_kept_is_left_alone(tmp_path, monkeypat
         write_coverage(path, [])
     assert path.read_text() == "Mine.\n"
     assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.skipif(not hasattr(os, "chown"), reason="needs POSIX groups")
+@pytest.mark.parametrize("mode", [0o000, 0o040, 0o200, 0o440, 0o640])
+def test_a_draft_that_changes_hands_can_be_read_by_nobody(tmp_path, monkeypatch, mode):
+    """Its new owner may be someone who may not read the document, if an administrator writes it."""
+    path = tmp_path / "coverage.md"
+    path.write_text("Mine.\n")
+    others = set(os.getgroups()) - {path.stat().st_gid}
+    if not others:
+        pytest.skip("needs a user with two groups")
+    os.chown(path, -1, min(others))
+    chown, seen = os.chown, []
+
+    def look(draft, *ids):
+        # Only an administrator could open the document in these modes, so it gets its mode here.
+        path.chmod(mode)
+        chown(draft, *ids)
+        seen.append(draft.stat().st_mode & 0o777)
+
+    monkeypatch.setattr(os, "chown", look)
+    assert write_coverage(path, [])
+    assert seen == [0]
+    assert path.stat().st_mode & 0o777 == mode
