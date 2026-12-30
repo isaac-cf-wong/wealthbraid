@@ -84,7 +84,8 @@ def test_a_reconciliation_too_large_to_compare_is_still_an_exception(book, entri
     assert (now and Decimal(now)) == (Decimal("-9e999999") if entries == 1 else None)
     assert review_queue(book.state())["counts"]["reconciliation_exceptions"] == 1
     listed = CliRunner().invoke(app, ["--book", str(book.root), "reconciliations"])
-    assert ("too large" in listed.output) == (entries == 2)
+    assert listed.exit_code == 0
+    assert (now or "too large") in listed.output
     client = client_for(create_app(book, port=8765), base_url="http://127.0.0.1:8765", raise_server_exceptions=False)
     for page in ("/", "/dashboard", "/review", "/lines", "/reconciliations", "/entries", "/operations", "/verify"):
         assert client.get(page).status_code == 200, page
