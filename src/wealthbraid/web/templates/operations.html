@@ -2,18 +2,11 @@
 {% import "_macros.html" as m %}
 {% block title %}History{% endblock %}
 {% block content %}
-<h1>History</h1>
 <p class="lede">Every operation ever proposed, newest first. Nothing here is ever edited or removed.</p>
-<form class="filters" method="get">
-  <label>Status
-    <select name="status">
-      <option value="">all</option>
-      {% for s in ["pending", "applied", "rejected", "approved"] %}<option {% if status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
-    </select>
-  </label>
-  <button class="btn">Filter</button>
-</form>
-<div class="card table-wrap">
+<nav class="tabs" aria-label="Status">
+  {% for s in ["", "pending", "applied", "rejected", "approved"] %}<a class="tab" href="/operations{% if s %}?status={{ s }}{% endif %}"{% if (status or "") == s %} aria-current="true"{% endif %}>{{ s or "all" }}</a>{% endfor %}
+</nav>
+<div class="table-wrap">
   <table>
     <thead><tr><th>Status</th><th>Operation</th><th>Tool</th><th>Proposed by</th><th>Confidence</th><th>Decided by</th><th>When</th></tr></thead>
     <tbody>
@@ -25,7 +18,7 @@
         <td>{{ m.actor_badge(op.actor) }}</td>
         <td>{{ m.confidence(op.confidence) }}</td>
         <td>{% if op.decision %}{{ m.actor_badge(op.decision.actor) }}{% endif %}</td>
-        <td class="faint small">{{ op.proposed_at }}</td>
+        <td class="faint small nowrap">{{ op.proposed_at }}</td>
       </tr>
     {% else %}
       <tr><td colspan="7" class="empty">No operations.</td></tr>

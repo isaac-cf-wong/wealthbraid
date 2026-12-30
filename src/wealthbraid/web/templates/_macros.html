@@ -5,7 +5,7 @@
 
 {% macro actor_badge(actor) -%}
   {%- set kind = actor.split(":")[0] -%}
-  <span class="badge {{ 'agent' if kind == 'agent' else 'human' if kind == 'human' else '' }}">{{ actor }}</span>
+  <span class="actor {{ 'agent' if kind == 'agent' else 'human' if kind == 'human' else '' }}">{{ actor }}</span>
 {%- endmacro %}
 
 {% macro confidence(value) -%}
@@ -16,11 +16,11 @@
 
 {% macro postings(entry) -%}
   <div class="small muted">{{ entry.date }}{% if entry.payee %} · {{ entry.payee }}{% endif %}{% if entry.narration %} · {{ entry.narration }}{% endif %}</div>
-  <table class="postings">
+  <div class="table-wrap"><table class="postings">
     {% for p in entry.postings %}
       <tr><td>{{ p.account }}</td><td class="num">{{ p.amount }}</td><td>{{ p.commodity }}</td></tr>
     {% endfor %}
-  </table>
+  </table></div>
 {%- endmacro %}
 
 {% macro record_link(id) -%}<a class="mono" href="/trace/{{ id }}">{{ id }}</a>{%- endmacro %}

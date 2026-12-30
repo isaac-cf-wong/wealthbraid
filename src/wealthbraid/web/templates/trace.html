@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m %}
 {% block title %}Trace {{ t.record.id }}{% endblock %}
+{% block heading %}Provenance{% endblock %}
 {% block content %}
-<h1>Provenance</h1>
 <p class="lede"><code>{{ t.record.id }}</code> · {{ t.record.kind }} · recorded {{ t.record.recorded_at }} by {{ m.actor_badge(t.record.actor) }}</p>
 
 {% for issue in t.issues %}<div class="error-box" role="alert">{{ issue }}</div>{% endfor %}

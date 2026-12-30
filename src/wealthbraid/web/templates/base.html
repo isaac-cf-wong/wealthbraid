@@ -6,30 +6,39 @@
   <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false}'>
   <title>{% block title %}{{ book.name }}{% endblock %} · wealthbraid</title>
   <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/theme.js"></script>
   <script src="/static/htmx.min.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="/"><span class="brand-mark">wealthbraid</span><span class="brand-book">{{ book.name }}</span></a>
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">W</span><span><span class="brand-name">wealthbraid</span><span class="brand-book">{{ book.name }}</span></span></a>
     <nav class="nav" aria-label="Main">
       {% set items = [
-        ("/", "Overview", None),
-        ("/review", "Review", nav_counts.pending_operations if nav_counts else None),
-        ("/lines", "Unmatched", nav_counts.unmatched_lines if nav_counts else None),
-        ("/reconciliations", "Reconciliations", nav_counts.reconciliation_exceptions if nav_counts else None),
-        ("/entries", "Ledger", None),
-        ("/reports", "Reports", None),
-        ("/operations", "History", None),
-        ("/verify", "Verify", nav_counts.issues if nav_counts else None),
+        ("/", "Overview", None, '<rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/>'),
+        ("/review", "Review", nav_counts.pending_operations if nav_counts else None, '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.5 8.2l1.8 1.8 3.4-3.8"/>'),
+        ("/lines", "Unmatched", nav_counts.unmatched_lines if nav_counts else None, '<path d="M2.5 4h11M2.5 8h6M2.5 12h4"/><circle cx="11.5" cy="10.5" r="2"/>'),
+        ("/reconciliations", "Reconciliations", nav_counts.reconciliation_exceptions if nav_counts else None, '<path d="M8 2.5v11M5 13.5h6M3 4.5h10"/><path d="M3 4.5L1.5 9h3zM13 4.5L11.5 9h3z"/>'),
+        ("/entries", "Ledger", None, '<path d="M3.5 2.5h9v11h-9zM6 2.5v11M8 5.5h2.5M8 8h2.5"/>'),
+        ("/reports", "Reports", None, '<path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5"/>'),
+        ("/operations", "History", None, '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/>'),
+        ("/verify", "Verify", nav_counts.issues if nav_counts else None, '<path d="M8 2l5 1.8v3.7c0 3-2 5.2-5 6.5-3-1.3-5-3.5-5-6.5V3.8z"/><path d="M5.8 8l1.6 1.6 2.8-3"/>'),
       ] %}
-      {% for href, label, count in items %}
-        <a href="{{ href }}" {% if path == href %}aria-current="page"{% endif %}>{{ label }}{% if count %}<span class="count">{{ count }}</span>{% endif %}</a>
+      {% for href, label, count, icon in items %}
+        <a class="nav-item" href="{{ href }}"{% if path == href or path.startswith(href ~ "/") %} aria-current="page"{% endif %}><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ icon | safe }}</svg>{{ label }}{% if count %}<span class="count">{{ count }}</span>{% endif %}</a>
       {% endfor %}
     </nav>
-    <span class="actor-chip" title="Decisions you make here are recorded under this identity">acting as <code>{{ actor }}</code></span>
-  </header>
-  <main>
-    {% block content %}{% endblock %}
-  </main>
+    <div class="sidebar-foot">
+      <button class="nav-item" type="button" id="theme-switch" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/></svg>Switch theme</button>
+      <div class="acting-as" title="Decisions you make here are recorded under this identity">acting as <code>{{ actor }}</code></div>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">{% block crumbs %}{% endblock %}<h1>{% block heading %}{{ self.title() }}{% endblock %}</h1></header>
+    <main class="content">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
 </body>
 </html>

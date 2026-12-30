@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{{ op.summary }}{% endblock %}
+{% block crumbs %}<a href="/operations">History</a><span aria-hidden="true">/</span>{% endblock %}
+{% block heading %}Operation{% endblock %}
 {% block content %}
-<p class="small"><a href="/operations">← History</a></p>
-<h1>Operation</h1>
 <p class="lede">Everything recorded about this proposal: who made it, from which inputs and evidence, why, how confident, what it changes, and who decided.</p>
 {% include "_operation_card.html" %}
 
