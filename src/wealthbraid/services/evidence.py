@@ -169,11 +169,21 @@ def coverage(state: BookState) -> list[dict[str, Any]]:
 
 def _month(filename: str) -> str | None:
     """The month in a file name, as ``YYYY-MM``; ``None`` unless there is exactly one."""
-    year_first = _MONTH.findall(filename)
-    month_first = [(year, month) for month, year in _MONTH_FIRST.findall(filename)]
-    # 01-2025_02-2025 also holds 2025_02; the reading that finds more is right, and 01_2025-03 is the third month.
-    months = {"-".join(found) for found in (month_first if len(month_first) > len(year_first) else year_first)}
+    year_first = {found.span(): f"{found[1]}-{found[2]}" for found in _MONTH.finditer(filename)}
+    month_first = {found.span(): f"{found[2]}-{found[1]}" for found in _MONTH_FIRST.finditer(filename)}
+    # 01-2025_02-2025 also holds 2025_02. Where the two overlap, the one that leaves more months is right,
+    # and the year comes first if they leave the same number: 01_2025-03 is the third month.
+    readings = [_and_apart(year_first, month_first), _and_apart(month_first, year_first)]
+    months = set(max(readings, key=len))
     return months.pop() if len(months) == 1 else None
+
+
+def _and_apart(some: dict[tuple[int, int], str], others: dict[tuple[int, int], str]) -> list[str]:
+    """The months of some matches, and of the others that overlap none of them."""
+    apart = [
+        month for (start, end), month in others.items() if all(end <= first or last <= start for first, last in some)
+    ]
+    return [*some.values(), *apart]
 
 
 def _months(first: str, last: str) -> Iterator[str]:
@@ -228,7 +238,8 @@ def write_coverage(path: Path, rows: Iterable[dict[str, Any]]) -> bool:
 def _replace(path: Path, content: bytes) -> None:
     """Write a file so that a failure, such as a full disk, leaves the old one as it was.
 
-    The new file gets the permissions of the old one, but not its access control list, if it has one.
+    The new file gets the owner, the group and the permissions of the old one, or the old one stays. It does not get
+    an access control list.
     """
     path = path.resolve()  # A link stays a link.
     exists = path.exists()
@@ -243,6 +254,9 @@ def _replace(path: Path, content: bytes) -> None:
             file.flush()
             os.fsync(file.fileno())
         if exists:
+            old, new = path.stat(), draft.stat()
+            if (old.st_uid, old.st_gid) != (new.st_uid, new.st_gid):  # Always the same on Windows.
+                os.chown(draft, old.st_uid, old.st_gid)
             shutil.copymode(path, draft)
         draft.replace(path)
     finally:
