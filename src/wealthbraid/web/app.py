@@ -699,6 +699,7 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
     @app.get("/entries")
     def entries(request: Request) -> HTML:
         account = request.query.get("account")
+        exact = request.query.get("exact") == "1"
         first = _parse_date(request.query.get("start"), dt.date.min)
         last = _parse_date(request.query.get("end"), dt.date.max)
         state = book.state()
@@ -708,7 +709,10 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
             if first <= version.data.date <= last
             and (
                 not account
-                or any(p.account == account or p.account.startswith(account + ":") for p in version.data.postings)
+                or any(
+                    p.account == account or (not exact and p.account.startswith(account + ":"))
+                    for p in version.data.postings
+                )
             )
         ]
         return render(
@@ -718,6 +722,7 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
                 "state": state,
                 "entries": rows[:500],
                 "account": account,
+                "exact": exact,
                 "accounts": account_prefixes(state.accounts),
                 "start": request.query.get("start"),
                 "end": request.query.get("end"),

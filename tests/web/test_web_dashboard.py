@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 import re
 from decimal import Decimal
+from html import unescape
 
 import pytest
-from conftest import client_for
+from conftest import HUMAN, client_for, entry, open_accounts
 
 from wealthbraid.book.verify import verify_book
 from wealthbraid.services.charts import OTHER, Chart, Link, Series
@@ -35,7 +37,7 @@ def _form(client, widgets, action, **extra):
         "csrf": _token(client),
         "type": [widget.type for widget in widgets],
         "width": [widget.width for widget in widgets],
-        "period": [widget.period for widget in widgets],
+        "period": [widget.period if widget.kind.period else "" for widget in widgets],
         "account": [widget.account or "" for widget in widgets],
         "action": action,
         **extra,
@@ -152,6 +154,27 @@ def test_what_was_chosen_survives_a_step(client):
     assert re.findall(r'<option value="(\w+)" selected>', html)[:2] == ["all", "3m"]
 
 
+@pytest.mark.parametrize("amount", ["1e30", "1e400", "1e-400", "1e999998", "1e-999999"])
+@pytest.mark.parametrize("commodity", ["EUR", "USD"])
+def test_the_overview_opens_with_amounts_of_any_size(book, amount, commodity):
+    open_accounts(book, "Assets:Bank", "Income:Salary", "Expenses:Food")
+    changes = [
+        {"kind": "price", "data": {"date": "2026-01-01", "base": "USD", "quote": "EUR", "rate": "0.9"}},
+        {"kind": "entry", "data": entry("2026-02-01", ("Assets:Bank", amount), ("Income:Salary", f"-{amount}"))},
+        {"kind": "entry", "data": entry("2026-03-01", ("Expenses:Food", amount), ("Assets:Bank", f"-{amount}"))},
+        {"kind": "entry", "data": entry("2026-04-01", ("Assets:Bank", amount), ("Income:Salary", f"-{amount}"))},
+        {"kind": "entry", "data": entry("2026-04-02", ("Assets:Bank", "0.01"), ("Income:Salary", "-0.01"))},
+    ]
+    for change in changes[1:]:
+        for posting in change["data"]["postings"]:
+            posting["commodity"] = commodity
+    book.propose(actor=HUMAN, tool="t", summary="s", reasoning="r", confidence=1.0, approve=True, changes=changes)
+    write(book.root, [Widget(kind, account="Assets" if kind == "account-balance" else None) for kind in KINDS])
+    response = client_for(create_app(book, port=8765), base_url=BASE).get("/")
+    assert response.status_code == 200
+    assert response.text.count('<details class="numbers">') >= 4
+
+
 @pytest.mark.parametrize("action", ["up:3", "up:-1", "up:", "up:x", "up:²", "fly:0", "", "add"])
 def test_a_step_that_does_not_exist_is_refused(client, action):
     assert _post(client, THREE, action, new="pie").status_code == 422
@@ -184,52 +207,86 @@ def test_the_ledger_can_be_limited_to_the_days_a_chart_links_to(client):
     assert client.get("/entries?start=soon").status_code == 400
 
 
+def test_a_link_leads_to_the_entries_that_its_row_counts(book):
+    """Money can be booked on an account that has others below it; those have rows of their own."""
+    open_accounts(book, "Assets:Bank", "Assets:Bank:Savings", "Expenses:Food", "Expenses:Food:Out")
+    today = dt.datetime.now().astimezone().date().isoformat()
+    changes = [
+        entry(today, ("Expenses:Food", "1"), ("Assets:Bank", "-1"), payee="parents"),
+        entry(today, ("Expenses:Food:Out", "2"), ("Assets:Bank:Savings", "-2"), payee="children"),
+    ]
+    changes = [{"kind": "entry", "data": data} for data in changes]
+    book.propose(actor=HUMAN, tool="t", summary="s", reasoning="r", confidence=1.0, approve=True, changes=changes)
+    client = client_for(create_app(book, port=8765), base_url=BASE)
+
+    def behind(widget):
+        write(book.root, [widget])
+        rows = re.findall(r'<a class="bar-name" href="([^"]+)" title="([^"]+)"', client.get("/").text)
+        return {
+            name: re.findall("parents|children", client.get(unescape(href)).text.partition("<tbody>")[2])
+            for href, name in rows
+        }
+
+    for kind in ("spending-category", "month-average"):
+        assert behind(Widget(kind)) == {"Food": ["children", "parents"]}
+        assert behind(Widget(kind, account="Expenses:Food")) == {"Food (itself)": ["parents"], "Out": ["children"]}
+    assert behind(Widget("assets")) == {"Bank": ["parents"], "Bank:Savings": ["children"]}
+    assert '<option value="1" selected>left out' in client.get("/entries?account=Assets:Bank&exact=1").text
+    assert '<option value="1" selected>left out' not in client.get("/entries?account=Assets:Bank").text
+
+
 # -- geometry -------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     ("low", "high", "expected"),
     [
-        (0, 0, [0, 0.25, 0.5, 0.75, 1]),
-        (0, 100, [0, 25, 50, 75, 100]),
-        (0, 3100, [0, 1000, 2000, 3000, 4000]),
-        (-400, 2000, [-1000, 0, 1000, 2000]),
-        (9800, 10100, [9800, 9900, 10000, 10100]),
-        (50, 50, [0, 20, 40, 60]),
-        (-50, -50, [-60, -40, -20, 0]),
-        (0.1, 0.3, [0.1, 0.15, 0.2, 0.25, 0.3]),
+        ("0", "0", "0 0.25 0.5 0.75 1"),
+        ("0", "100", "0 25 50 75 100"),
+        ("0", "3100", "0 1000 2000 3000 4000"),
+        ("-400", "2000", "-1000 0 1000 2000"),
+        ("9800", "10100", "9800 9900 10000 10100"),
+        ("0.1", "0.3", "0.1 0.15 0.2 0.25 0.3"),
+        # A balance that hardly changes is a flat line in the middle, not one far above zero.
+        ("50", "50", "49.6 49.8 50 50.2 50.4"),
+        ("-50", "-50", "-50.4 -50.2 -50 -49.8 -49.6"),
+        ("5000000", "5000001", "4960000 4980000 5000000 5020000 5040000"),
     ],
 )
 def test_axis_numbers_are_round_and_enclose_the_values(low, high, expected):
-    assert ticks(low, high) == pytest.approx(expected)
+    assert ticks(Decimal(low), Decimal(high)) == [Decimal(number) for number in expected.split()]
 
 
-@pytest.mark.parametrize("exponent", range(-2, 13))
 @pytest.mark.parametrize("sign", [1, -1])
-def test_axis_numbers_at_every_size(exponent, sign):
-    for digits in (1, 1.01, 2.49, 3.3, 5, 7.77, 9.99):
-        value = sign * digits * 10.0**exponent
-        scale = ticks(min(value, 0), max(value, 0))
-        assert scale[0] <= min(value, 0) * (1 - 1e-9) or scale[0] == 0
-        assert scale[-1] >= max(value, 0) * (1 - 1e-9)
-        assert 3 <= len(scale) <= 7
-        assert len(set(tick_labels(scale, "EUR"))) == len(scale)
+@pytest.mark.parametrize("other", ["0", "0.98", "0.995", "1"])
+def test_axis_numbers_at_every_size(sign, other):
+    exponents = [*range(-15, 19), -999_999, -400, 400, 999_998]
+    for exponent, digits in itertools.product(exponents, ("1", "1.01", "2.49", "3.3", "5", "7.77", "9.99")):
+        value = sign * Decimal(digits).scaleb(exponent)
+        plot = draw(_chart("line", [value, value * Decimal(other)]), "half")["plot"]
+        assert 3 <= len(plot["axis"]) <= 7
+        labels = [tick["label"] for tick in plot["axis"]]
+        assert len(set(labels)) == len(labels)
+        assert max(map(len, labels)) <= (11 if abs(exponent) < 20 else 16)
+        assert all(0 <= mark["y"] <= HEIGHT for mark in (*plot["axis"], *plot["ends"]))
 
 
 @pytest.mark.parametrize(
     ("values", "unit", "expected"),
     [
-        ([0, 2500, 5000], "EUR", ["0", "2,500", "5,000"]),
-        ([0, 5000, 10000], "EUR", ["0", "5K", "10K"]),
-        ([-2500, 0, 12500], "EUR", ["-2.5K", "0", "12.5K"]),
-        ([0, 10_000_000], "EUR", ["0", "10M"]),
-        ([0, 20_000_000_000], "EUR", ["0", "20B"]),
-        ([-50, 0, 100], "%", ["-50%", "0%", "100%"]),
-        ([0, 20000], "%", ["0%", "20,000%"]),
+        ("0 2500 5000", "EUR", "0 2,500 5,000"),
+        ("0 5000 10000", "EUR", "0 5K 10K"),
+        ("-2500 0 12500", "EUR", "-2.5K 0 12.5K"),
+        ("0 10000000", "EUR", "0 10M"),
+        ("0 2E+10", "EUR", "0 20B"),
+        ("0 2.5E+400", "EUR", "0 2.5e400"),
+        ("0 1E-7 2E-7", "EUR", "0 1e-7 2e-7"),
+        ("-50 0 100", "%", "-50% 0% 100%"),
+        ("-2E+7 0", "%", "-20M% 0%"),
     ],
 )
 def test_axis_labels(values, unit, expected):
-    assert tick_labels(values, unit) == expected
+    assert tick_labels([Decimal(value) for value in values.split()], unit) == expected.split()
 
 
 def _chart(form, *series, unit="EUR"):
@@ -271,7 +328,9 @@ def test_a_line_breaks_at_a_gap_and_a_lone_point_gets_a_dot():
 
 
 @pytest.mark.parametrize("form", ["line", "columns", "stack"])
-@pytest.mark.parametrize("values", [[0], [None], [0, 0], [None, None], ["0.01"], [-5, 5], ["99999999999.99"]])
+@pytest.mark.parametrize(
+    "values", [[0], [None], [0, 0], [None, None], ["0.01"], [-5, 5], ["99999999999.99"], ["1e400", "-1e-400"]]
+)
 def test_plots_stay_inside_their_frame(form, values):
     if form != "line" and None in values:
         values = [0 for _ in values]
@@ -301,6 +360,17 @@ def test_values_are_exact_and_have_the_same_number_of_decimals():
     assert view["latest"] == "-2.125"
     assert draw(_chart("line", ["5", None], unit="%"), "half")["latest"] == "5%"
     assert draw(_chart("line", [None]), "half")["latest"] is None
+    # Hundreds of digits help nobody.
+    huge = draw(_chart("line", ["1.25E+400", "3"]), "half")["table"]["rows"]
+    assert [row["values"] for row in huge] == [["1.25E+400"], ["3"]]
+    assert draw(_chart("line", ["1E-400"]), "half")["latest"] == "1E-400"
+
+
+def test_a_split_of_tiny_amounts_keeps_its_proportions():
+    chart = Chart(
+        "split", "EUR", ("A", "B"), (Series("Value", (Decimal("3E-400"), Decimal("1E-400"))),), links=(None, None)
+    )
+    assert [part["width"] for part in draw(chart, "half")["parts"]] == [75, 25]
 
 
 def test_the_rest_is_grey():

@@ -73,7 +73,10 @@ def test_a_folder_in_place_of_the_file_is_reported(tmp_path):
         ('type = "net-worth"\nperiod = "week"', Widget("net-worth"), "unknown period 'week'"),
         ('type = "net-worth"\nwidth = 2', Widget("net-worth"), "unknown width 2"),
         ('type = "net-worth"\nwidth = []', Widget("net-worth"), "unknown width []"),
-        ('type = "net-worth"\naccount = 1', Widget("net-worth"), "account 1 is not text"),
+        ('type = "net-worth"\naccount = 1', Widget("net-worth"), "this widget takes no account"),
+        ('type = "account-balance"\naccount = 1', Widget("account-balance"), "account 1 is not text"),
+        ('type = "recent"\nperiod = "3m"', Widget("recent"), "this widget takes no period"),
+        ('type = "net-worth"\naccount = "Assets"', Widget("net-worth"), "this widget takes no account"),
         ('type = "net-worth"\ncolour = "red"', Widget("net-worth"), "unknown setting 'colour'"),
     ],
 )
@@ -98,7 +101,13 @@ def test_other_mistakes_are_reported(tmp_path):
 def test_form_fields_make_widgets():
     rows = [("net-worth", "full", "3m", ""), ("recent", "", "", "")]
     assert dashboard.from_fields(rows) == (Widget("net-worth", "full", "3m"), Widget("recent"))
-    for row in (("pie", "", "", ""), ("recent", "wide", "", ""), ("net-worth", "", "week", ""), ("", "", "", "")):
+    for row in (
+        ("pie", "", "", ""),
+        ("recent", "wide", "", ""),
+        ("net-worth", "", "week", ""),
+        ("", "", "", ""),
+        ("recent", "", "3m", ""),
+    ):
         with pytest.raises(UsageError, match="widget 1"):
             dashboard.from_fields([row])
     assert len(dashboard.from_fields([("recent", "", "", "")] * 24)) == 24
@@ -118,3 +127,14 @@ def test_saving_keeps_the_mode_and_a_link(tmp_path):
     assert (book / FILE_NAME).is_symlink()
     assert real.stat().st_mode & 0o777 == 0o640
     assert len(tomllib.loads(real.read_text())["widget"]) == len(DEFAULT)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX modes")
+def test_what_is_saved_can_be_read_whatever_the_mode_was(tmp_path):
+    path = tmp_path / FILE_NAME
+    for mode in range(0o1000):
+        path.touch()
+        path.chmod(mode)
+        dashboard.write(tmp_path, DEFAULT)
+        assert path.stat().st_mode & 0o777 == mode | 0o400
+        path.unlink()

@@ -10,6 +10,12 @@
       {% for a in accounts %}<option {% if account == a %}selected{% endif %}>{{ a }}</option>{% endfor %}
     </select>
   </label>
+  <label>Accounts below it
+    <select name="exact">
+      <option value="">included</option>
+      <option value="1"{% if exact %} selected{% endif %}>left out</option>
+    </select>
+  </label>
   <label>From <input type="date" name="start" value="{{ start or "" }}"></label>
   <label>To <input type="date" name="end" value="{{ end or "" }}"></label>
   <button class="btn">Filter</button>

@@ -249,6 +249,7 @@ h1 {
     max-width: 1120px;
     margin: 0 auto;
     padding: 24px 24px 64px;
+    overflow-wrap: break-word;
 }
 
 /* ---------- text ---------- */
@@ -363,6 +364,11 @@ a.stat:hover {
 }
 .widget.full {
     grid-column: 1 / -1;
+}
+.widget > h2,
+.widget > p,
+.tip {
+    overflow-wrap: anywhere;
 }
 .widget h2 {
     margin: 0 0 2px;
@@ -550,7 +556,8 @@ a.stat:hover {
     box-shadow: var(--shadow);
     font-size: 12.5px;
     pointer-events: none;
-    white-space: nowrap;
+    width: max-content;
+    max-width: 100%;
 }
 .tip-title {
     margin-bottom: 2px;
@@ -558,7 +565,7 @@ a.stat:hover {
 }
 .tip-row {
     display: grid;
-    grid-template-columns: 10px auto 1fr;
+    grid-template-columns: 10px auto minmax(0, 1fr);
     align-items: center;
     gap: 6px;
 }
@@ -579,7 +586,12 @@ a.stat:hover {
     list-style: none;
 }
 .bars {
-    grid-template-columns: fit-content(40%) minmax(40px, 1fr) auto;
+    grid-template-columns: fit-content(40%) minmax(40px, 1fr) fit-content(45%);
+}
+.bars .num,
+.shares .num {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 .bars li,
 .shares li {
@@ -612,7 +624,7 @@ a.stat:hover {
     fill: var(--surface);
 }
 .shares {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) fit-content(45%) auto;
 }
 .numbers {
     margin-top: 10px;
@@ -781,6 +793,9 @@ td a.mono {
     align-items: flex-start;
     justify-content: space-between;
     gap: 4px 16px;
+}
+.op-head > div {
+    min-width: 0;
 }
 .op-title {
     margin: 0;
@@ -965,6 +980,9 @@ select {
     background: var(--bg);
     color: var(--fg);
     font-size: 13px;
+}
+form.filters label {
+    max-width: min(100%, 320px);
 }
 input::placeholder {
     color: var(--muted);

@@ -15,12 +15,12 @@ import datetime as dt
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from decimal import ROUND_HALF_EVEN, Decimal
+from decimal import Decimal
 from functools import cached_property
 
 from wealthbraid.book.state import BookState
 from wealthbraid.engine.inventory import Inventory
-from wealthbraid.engine.money import Amount, Commodity
+from wealthbraid.engine.money import Amount, Commodity, rounded
 from wealthbraid.engine.prices import PriceDB, value_amount
 from wealthbraid.errors import NotFoundError, UsageError
 
@@ -65,12 +65,14 @@ class Link:
         start: The first day.
         end: The last day.
         account: The account, with everything below it; ``None`` for all.
+        exact: Whether the accounts below it are left out.
 
     """
 
     start: dt.date | None
     end: dt.date | None
     account: str | None = None
+    exact: bool = False
 
 
 @dataclass(frozen=True)
@@ -253,7 +255,7 @@ def _value_of(source: Source, amount: Amount, prices: PriceDB, on: dt.date) -> D
     if amount.commodity == source.target:
         return amount.quantity
     valued = value_amount(amount, source.target, prices, on)
-    return None if valued is None else valued.quantity.quantize(_CENT, rounding=ROUND_HALF_EVEN)
+    return None if valued is None else rounded(valued.quantity, _CENT)
 
 
 def _balance_over_time(source: Source, period: str, name: str, belongs: Callable[[str], bool]) -> Chart:
@@ -370,7 +372,7 @@ def savings_rate(source: Source, *, period: str) -> Chart:
     """
     steps, income, spending, notes = _income_and_spending(source, period)
     rates = tuple(
-        ((earned - spent) / earned * 100).quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN) if earned > 0 else None
+        rounded((earned - spent) / earned * 100, Decimal("0.1")) if earned > 0 else None
         for earned, spent in zip(income, spending, strict=True)
     )
     if None in rates:
@@ -408,10 +410,13 @@ def _label(name: str, account: str) -> str:
     return f"{name.rpartition(':')[2]} (itself)" if name == account else name[len(account) + 1 :]
 
 
-def _ranked(source: Source, sizes: Mapping[str, Decimal], account: str, start: dt.date | None) -> Chart:
+def _ranked(
+    source: Source, sizes: Mapping[str, Decimal], account: str, start: dt.date | None, *, exact: bool = False
+) -> Chart:
+    """Draw one bar per account; ``exact`` says that no bar includes the accounts below its own."""
     shown, rest = _largest(sizes, _MOST_ROWS)
     values = [sizes[name] for name in shown]
-    links: list[Link | None] = [Link(start, source.today, name) for name in shown]
+    links: list[Link | None] = [Link(start, source.today, name, exact or name == account) for name in shown]
     rows = [_label(name, account) for name in shown]
     if rest:
         rows.append(OTHER)
@@ -547,13 +552,12 @@ def month_against_average(source: Source, *, period: str, account: str | None = 
             Series("This month", tuple(add(now, names) for names in groups)),
             Series(
                 "Average",
-                tuple(
-                    (add(before, names) / count).quantize(_CENT, rounding=ROUND_HALF_EVEN) if count > 0 else None
-                    for names in groups
-                ),
+                tuple(rounded(add(before, names) / count, _CENT) if count > 0 else None for names in groups),
             ),
         ),
-        links=tuple([Link(this_month, source.today, name) for name in shown] + ([None] if rest else [])),
+        links=tuple(
+            [Link(this_month, source.today, name, name == account) for name in shown] + ([None] if rest else [])
+        ),
         notes=notes + _not_counted(source, uncounted),
     )
 
@@ -576,7 +580,7 @@ def assets_by_account(source: Source) -> Chart:
             missing |= unknown
             if value:
                 sizes[name] = value
-    return replace(_ranked(source, sizes, ASSETS, None), notes=_without_price(source, missing))
+    return replace(_ranked(source, sizes, ASSETS, None, exact=True), notes=_without_price(source, missing))
 
 
 def holdings_by_commodity(source: Source) -> Chart:

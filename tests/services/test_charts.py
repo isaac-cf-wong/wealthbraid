@@ -118,6 +118,10 @@ def test_spending_within_a_category_separates_what_is_booked_on_it(source):
         "Eating-Out": Decimal(400),
         "Food (itself)": Decimal(400),
     }
+    assert {link.account: link.exact for link in chart.links} == {
+        "Expenses:Food": True,
+        "Expenses:Food:Eating-Out": False,
+    }
 
 
 def test_spending_trend(source):

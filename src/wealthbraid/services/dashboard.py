@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
-import shutil
+import stat
 import tomllib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
@@ -110,7 +110,9 @@ def _widget(raw: Any) -> tuple[Widget | None, list[str]]:
         if key == "type":
             continue
         allowed = {"width": WIDTHS, "period": tuple(PERIODS)}.get(key)
-        if key == "account" and isinstance(value, str):
+        if (key == "period" and not widget.kind.period) or (key == "account" and widget.kind.account is None):
+            problems.append(f"this widget takes no {key}, so {value!r} is not used")
+        elif key == "account" and isinstance(value, str):
             widget = replace(widget, account=value or None)
         elif allowed and value in allowed:
             widget = replace(widget, **{key: value})
@@ -210,7 +212,8 @@ def write(root: Path, widgets: Sequence[Widget]) -> None:
             with draft.open("x", encoding="utf-8", newline="\n") as file:
                 file.write("\n".join(blocks))
             if path.exists():
-                shutil.copymode(path, draft)
+                # The owner must be able to read what was saved.
+                draft.chmod(stat.S_IMODE(path.stat().st_mode) | stat.S_IRUSR)
             os.replace(draft, path)
         finally:
             draft.unlink(missing_ok=True)

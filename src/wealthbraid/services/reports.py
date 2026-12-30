@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import defaultdict
-from decimal import ROUND_HALF_EVEN, Decimal
+from decimal import Decimal
 from typing import Any
 
 from wealthbraid.book.state import BookState
 from wealthbraid.engine.account import AccountType, parse_account_name
 from wealthbraid.engine.inventory import Inventory
-from wealthbraid.engine.money import Amount, Commodity
+from wealthbraid.engine.money import Amount, Commodity, rounded
 from wealthbraid.engine.prices import Price
 
 _ZERO = Decimal(0)
@@ -180,7 +180,7 @@ def net_worth(state: BookState, *, as_of: dt.date, currency: str) -> dict[str, A
                 used[(step.price.base.code, step.price.quote.code, step.price.date)] = step.price
             quantity = amount.quantity * rate
             if steps:
-                quantity = quantity.quantize(_CENT, rounding=ROUND_HALF_EVEN)
+                quantity = rounded(quantity, _CENT)
             valued.append(Amount(quantity, target))
         value = Inventory.from_amounts(valued)
         rows.append({"account": name, "balance": amounts(inventory), "value": amounts(value)})
@@ -280,7 +280,7 @@ def cashflow(state: BookState, *, start: dt.date, end: dt.date, currency: str) -
 
     def row(label: str, income: Decimal, expenses: Decimal) -> dict[str, Any]:
         savings = income - expenses
-        rate = (savings / income * 100).quantize(Decimal("0.1")) if income > 0 else None
+        rate = rounded(savings / income * 100, Decimal("0.1")) if income > 0 else None
         return {
             "period": label,
             "income": str(income),

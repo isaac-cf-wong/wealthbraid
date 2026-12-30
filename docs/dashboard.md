@@ -32,6 +32,8 @@ two accounts. Nothing changes until you save.
   values.
 - A category is the account directly below `Expenses`. Choose an expense account
   to divide that one instead.
+- A row leads to the entries behind it. Where money is booked on an account that
+  has others below it, that part has a row of its own.
 - A period starts no earlier than the month of the first entry. Up to 24 months
   are shown by month, longer periods by quarter or year.
 

@@ -11,7 +11,7 @@ from wealthbraid.engine.errors import (
     InvalidAmountError,
     InvalidCommodityError,
 )
-from wealthbraid.engine.money import Amount, Commodity
+from wealthbraid.engine.money import Amount, Commodity, rounded
 
 
 @pytest.mark.parametrize("code", ["USD", "EUR", "BTC", "AAPL", "VANGUARD-500", "X", "USTBillOct", "IBOND-04239"])
@@ -111,3 +111,19 @@ def test_is_zero_with_tolerance():
 def test_str_format():
     """Amounts render as ``<quantity> <commodity>``."""
     assert str(Amount.of("10.00", "USD")) == "10.00 USD"
+
+
+@pytest.mark.parametrize("digits", ["1", "9.9", "9." + "9" * 27, "9." + "9" * 40])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_rounding_takes_a_value_of_any_size(digits, sign):
+    """A value is never off by more than half a step, and one too large for the step is not changed."""
+    for exponent in range(-40, 60):
+        value = sign * Decimal(f"{digits}e{exponent}")
+        result = rounded(value, Decimal("0.01"))
+        assert abs(result - value) <= Decimal("0.005")
+        assert result == value or result.as_tuple().exponent == -2
+
+
+@pytest.mark.parametrize(("value", "expected"), [("0.125", "0.12"), ("0.135", "0.14"), ("-2", "-2.00"), ("0", "0.00")])
+def test_rounding_is_half_to_even(value, expected):
+    assert str(rounded(Decimal(value), Decimal("0.01"))) == expected
