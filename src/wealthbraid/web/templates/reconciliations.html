@@ -15,8 +15,8 @@
         <td class="small nowrap">{{ r.date }}</td>
         <td class="num">{{ r.statement_balance }} {{ r.commodity }}</td>
         <td class="num">{{ r.recorded_ledger_balance }}</td>
-        <td class="num">{{ r.current_ledger_balance }}</td>
-        <td class="num">{{ r.current_difference }}</td>
+        <td class="num">{{ r.current_ledger_balance or "too large" }}</td>
+        <td class="num">{{ r.current_difference or "too large" }}</td>
         <td>{{ m.record_link(r.id) }}</td>
       </tr>
     {% endfor %}

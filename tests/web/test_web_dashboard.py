@@ -207,7 +207,9 @@ def test_what_cannot_be_calculated_is_said_and_the_rest_is_shown(book, changes):
     assert "Proposals awaiting you" in response.text
     assert "Recent activity" in response.text
     assert response.text.count("<section") == len(KINDS)
-    for page in ("/review", "/lines", "/reconciliations", "/entries", "/reports", "/operations", "/verify"):
+    for page in ("/review", "/lines", "/reconciliations", "/entries", "/operations", "/verify"):
+        assert client.get(page).status_code == 200, page
+    for page in ("/reports", "/reports?account=Assets:Bank"):
         assert client.get(page).status_code in (200, 422), page
 
 

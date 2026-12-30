@@ -262,10 +262,6 @@ def _month_start(day: dt.date) -> dt.date:
     return day.replace(day=1)
 
 
-def _next_month(day: dt.date) -> dt.date:
-    return (day.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
-
-
 @calculating()
 def cashflow(state: BookState, *, start: dt.date, end: dt.date, currency: str) -> dict[str, Any]:
     """Return monthly income, spending, savings, and savings rate in one commodity.
@@ -284,11 +280,10 @@ def cashflow(state: BookState, *, start: dt.date, end: dt.date, currency: str) -
 
     """
     target = Commodity(currency)
-    months: dict[dt.date, dict[str, Decimal]] = {}
-    cursor = _month_start(start)
-    while cursor <= end:
-        months[cursor] = {"income": _ZERO, "expenses": _ZERO}
-        cursor = _next_month(cursor)
+    months: dict[dt.date, dict[str, Decimal]] = {
+        dt.date(number // 12, number % 12 + 1, 1): {"income": _ZERO, "expenses": _ZERO}
+        for number in range(start.year * 12 + start.month - 1, end.year * 12 + end.month)
+    }
     for version in state.sorted_entries():
         date = version.data.date
         if date < start or date > end:
