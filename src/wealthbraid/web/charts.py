@@ -18,6 +18,8 @@ HEIGHT = 200
 _ZERO = Decimal(0)
 _TOP = 8
 _MOST_TICKS = 6
+# Pixels for the labels of the vertical axis: at least, and for each letter.
+_MARGIN, _LETTER = 44, 7
 _GAP = 2
 _ROUND = 4
 _COMPACT_FROM = 10_000
@@ -142,12 +144,12 @@ def _plot(chart: Chart, width: str) -> dict[str, Any]:
     # A label under every column would overlap on a phone.
     every = math.ceil(count / _MOST_TICKS)
     zero = y(_ZERO) if low <= 0 <= high else HEIGHT
+    labels = tick_labels(scale, chart.unit)
     plot: dict[str, Any] = {
         "height": HEIGHT,
+        "margin": max(_MARGIN, _LETTER * max(map(len, labels))),
         "zero": zero,
-        "axis": [
-            {"y": y(value), "label": label} for value, label in zip(scale, tick_labels(scale, chart.unit), strict=True)
-        ],
+        "axis": [{"y": y(value), "label": label} for value, label in zip(scale, labels, strict=True)],
         "bands": [
             {"x": round(band * at, 3), "width": round(band, 3), "centre": centres[at], "dots": []}
             for at in range(count)

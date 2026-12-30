@@ -9,7 +9,7 @@ amounts of different commodities is an error rather than a silent coercion.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_HALF_EVEN, Decimal, getcontext
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import ClassVar
 
 from wealthbraid import _core
@@ -27,13 +27,14 @@ def rounded(value: Decimal, step: Decimal) -> Decimal:
         step: The unit to round to, such as ``Decimal("0.01")``.
 
     Returns:
-        The rounded value. One so large that it has no digits as small as
-        ``step`` at the working precision is returned as it is.
+        The rounded value. One with more digits than the working precision
+        holds is returned as it is.
 
     """
-    if value.adjusted() - step.adjusted() >= getcontext().prec - 1:
+    try:
+        return value.quantize(step, rounding=ROUND_HALF_EVEN)
+    except InvalidOperation:
         return value
-    return value.quantize(step, rounding=ROUND_HALF_EVEN)
 
 
 @dataclass(frozen=True)

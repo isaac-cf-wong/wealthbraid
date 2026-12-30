@@ -124,6 +124,16 @@ def test_rounding_takes_a_value_of_any_size(digits, sign):
         assert result == value or result.as_tuple().exponent == -2
 
 
-@pytest.mark.parametrize(("value", "expected"), [("0.125", "0.12"), ("0.135", "0.14"), ("-2", "-2.00"), ("0", "0.00")])
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("0.125", "0.12"),
+        ("0.135", "0.14"),
+        ("-2", "-2.00"),
+        ("0", "0.00"),
+        ("1" + "0" * 25 + ".995", "1" + "0" * 24 + "1.00"),
+        ("9E+25", "9" + "0" * 25 + ".00"),
+    ],
+)
 def test_rounding_is_half_to_even(value, expected):
     assert str(rounded(Decimal(value), Decimal("0.01"))) == expected

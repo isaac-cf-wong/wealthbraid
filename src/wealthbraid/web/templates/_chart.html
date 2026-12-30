@@ -4,7 +4,7 @@
 
 {% macro plot(widget, chart) %}
 <div class="plot">
-  <svg class="axis" height="{{ chart.plot.height + 24 }}" aria-hidden="true">
+  <svg class="axis" width="{{ chart.plot.margin }}" height="{{ chart.plot.height + 24 }}" aria-hidden="true">
     {% for tick in chart.plot.axis %}<text x="100%" y="{{ tick.y }}" dy="4">{{ tick.label }}</text>{% endfor %}
   </svg>
   <svg class="marks" height="{{ chart.plot.height + 24 }}" role="group" aria-label="{{ widget.title }}, {{ widget.period }}, in {{ chart.unit }}">

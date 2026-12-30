@@ -481,13 +481,15 @@ a.stat:hover {
 .plot {
     position: relative;
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 8px;
 }
 .plot > svg {
     display: block;
-    width: 100%;
     overflow: visible;
+}
+.plot > .marks {
+    width: 100%;
 }
 .plot text {
     fill: var(--muted);

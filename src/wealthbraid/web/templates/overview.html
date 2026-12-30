@@ -13,6 +13,12 @@
   <section class="widget{% if widget.width == "full" %} full{% endif %}{% if widget.type != "figures" %} card{% endif %}" aria-label="{{ widget.title }}">
   {% if widget.type == "figures" %}
 <div class="stats">
+  {% if figures_error %}
+  <div class="stat">
+    <div class="label">Net worth, this month saved</div>
+    <div class="small warning" role="status">{{ figures_error[:1] | upper }}{{ figures_error[1:] }}.</div>
+  </div>
+  {% else %}
   <div class="stat">
     <div class="label">Net worth ({{ worth.currency }})</div>
     <div class="value">{{ worth.net_worth }}</div>
@@ -25,6 +31,7 @@
     <div class="value">{{ month.savings }}</div>
     <div class="small faint">income {{ month.income }} · spent {{ month.expenses }}{% if month.savings_rate_percent %} · {{ month.savings_rate_percent }}%{% endif %}</div>
   </div>
+  {% endif %}
   <a class="stat {{ 'attention' if queue.counts.pending_operations }}" href="/review"><div class="label">Proposals awaiting you</div><div class="value">{{ queue.counts.pending_operations }}</div></a>
   <a class="stat {{ 'attention' if queue.counts.unmatched_lines }}" href="/lines"><div class="label">Unmatched statement lines</div><div class="value">{{ queue.counts.unmatched_lines }}</div></a>
   <a class="stat {{ 'attention' if queue.counts.reconciliation_exceptions or queue.counts.issues }}" href="/reconciliations"><div class="label">Exceptions</div><div class="value">{{ queue.counts.reconciliation_exceptions + queue.counts.issues }}</div></a>

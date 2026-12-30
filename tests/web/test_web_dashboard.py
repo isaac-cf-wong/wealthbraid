@@ -175,6 +175,42 @@ def test_the_overview_opens_with_amounts_of_any_size(book, amount, commodity):
     assert response.text.count('<details class="numbers">') >= 4
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        # The sum, the product with a price, and the ratio are not decimals.
+        [("Assets:Bank", "Income:Salary", "9e999999", "EUR")] * 2,
+        [("Assets:Bank", "Income:Salary", "1e999998", "USD")],
+        [("Assets:Bank", "Income:Salary", "1e-999999", "EUR"), ("Expenses:Food", "Assets:Bank", "1", "EUR")],
+    ],
+)
+def test_what_cannot_be_calculated_is_said_and_the_rest_is_shown(book, changes):
+    open_accounts(book, "Assets:Bank", "Income:Salary", "Expenses:Food")
+    today = dt.datetime.now().astimezone().date().isoformat()
+    data = [entry(today, (to, amount), (of, f"-{amount}"), commodity=code) for to, of, amount, code in changes]
+    price = {"kind": "price", "data": {"date": today, "base": "USD", "quote": "EUR", "rate": "100"}}
+    book.propose(
+        actor=HUMAN,
+        tool="t",
+        summary="s",
+        reasoning="r",
+        confidence=1.0,
+        approve=True,
+        changes=[price, *({"kind": "entry", "data": item} for item in data)],
+    )
+    write(book.root, [Widget(kind, account="Assets" if kind == "account-balance" else None) for kind in KINDS])
+    client = client_for(create_app(book, port=8765), base_url=BASE, raise_server_exceptions=False)
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Net worth, this month saved" in response.text
+    assert "too large, or too far apart in size, to calculate with." in response.text
+    assert "Proposals awaiting you" in response.text
+    assert "Recent activity" in response.text
+    assert response.text.count("<section") == len(KINDS)
+    for page in ("/review", "/lines", "/reconciliations", "/entries", "/reports", "/operations", "/verify"):
+        assert client.get(page).status_code in (200, 422), page
+
+
 @pytest.mark.parametrize("action", ["up:3", "up:-1", "up:", "up:x", "up:²", "fly:0", "", "add"])
 def test_a_step_that_does_not_exist_is_refused(client, action):
     assert _post(client, THREE, action, new="pie").status_code == 422
@@ -266,6 +302,7 @@ def test_axis_numbers_at_every_size(sign, other):
         plot = draw(_chart("line", [value, value * Decimal(other)]), "half")["plot"]
         assert 3 <= len(plot["axis"]) <= 7
         labels = [tick["label"] for tick in plot["axis"]]
+        assert plot["margin"] >= max(44, 7 * max(map(len, labels)))
         assert len(set(labels)) == len(labels)
         assert max(map(len, labels)) <= (11 if abs(exponent) < 20 else 16)
         assert all(0 <= mark["y"] <= HEIGHT for mark in (*plot["axis"], *plot["ends"]))

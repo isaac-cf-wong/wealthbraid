@@ -10,18 +10,39 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import defaultdict
-from decimal import Decimal
+from collections.abc import Iterator
+from contextlib import contextmanager
+from decimal import Decimal, InvalidOperation, Overflow
 from typing import Any
 
 from wealthbraid.book.state import BookState
 from wealthbraid.engine.account import AccountType, parse_account_name
+from wealthbraid.engine.errors import InvalidAmountError
 from wealthbraid.engine.inventory import Inventory
 from wealthbraid.engine.money import Amount, Commodity, rounded
 from wealthbraid.engine.prices import Price
+from wealthbraid.errors import ValidationError
 
 _ZERO = Decimal(0)
 _CENT = Decimal("0.01")
 _PRICE_TOLERANCE = Decimal("0.01")
+
+
+@contextmanager
+def calculating() -> Iterator[None]:
+    """Turn a result that no decimal can hold into an error that says so.
+
+    A book may hold any finite amount, but not every sum, product or ratio of
+    such amounts is a number that can be written down.
+
+    Raises:
+        ValidationError: If a calculation inside gives such a result.
+
+    """
+    try:
+        yield
+    except (InvalidAmountError, InvalidOperation, Overflow) as exc:
+        raise ValidationError("the amounts are too large, or too far apart in size, to calculate with") from exc
 
 
 def basis(state: BookState, **parameters: Any) -> dict[str, Any]:
@@ -67,6 +88,7 @@ def _account_type(name: str) -> AccountType:
     return parse_account_name(name)[0]
 
 
+@calculating()
 def balances(state: BookState, *, as_of: dt.date | None = None, account: str | None = None) -> dict[str, Any]:
     """Return the balance of every account, with roll-ups per account type.
 
@@ -98,6 +120,7 @@ def balances(state: BookState, *, as_of: dt.date | None = None, account: str | N
     }
 
 
+@calculating()
 def income_statement(state: BookState, *, start: dt.date | None, end: dt.date | None) -> dict[str, Any]:
     """Return income and expenses over a period.
 
@@ -138,6 +161,7 @@ def income_statement(state: BookState, *, start: dt.date | None, end: dt.date | 
     }
 
 
+@calculating()
 def net_worth(state: BookState, *, as_of: dt.date, currency: str) -> dict[str, Any]:
     """Return assets, liabilities, and net worth valued in one currency.
 
@@ -242,6 +266,7 @@ def _next_month(day: dt.date) -> dt.date:
     return (day.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
 
 
+@calculating()
 def cashflow(state: BookState, *, start: dt.date, end: dt.date, currency: str) -> dict[str, Any]:
     """Return monthly income, spending, savings, and savings rate in one commodity.
 

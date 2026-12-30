@@ -59,7 +59,7 @@ class Series:
 
 @dataclass(frozen=True)
 class Link:
-    """The entries behind one row of a chart.
+    """The entries of the period and the account of one row of a chart.
 
     Attributes:
         start: The first day.

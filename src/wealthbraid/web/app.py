@@ -65,7 +65,7 @@ from wealthbraid.services import charts, dashboard
 from wealthbraid.services.categorize import Assignment, categorize
 from wealthbraid.services.explain import explain_change, trace
 from wealthbraid.services.reconcile import reconciliation_status
-from wealthbraid.services.reports import balances, cashflow, income_statement, net_worth
+from wealthbraid.services.reports import balances, calculating, cashflow, income_statement, net_worth
 from wealthbraid.services.review import review_queue
 from wealthbraid.web.charts import draw
 
@@ -249,7 +249,8 @@ def _chart(widget: dashboard.Widget, source: charts.Source) -> charts.Chart:
         "account-balance": (charts.account_balance, limited),
         "holdings": (charts.holdings_by_commodity, {}),
     }[widget.type]
-    return make(source, **limits)
+    with calculating():
+        return make(source, **limits)
 
 
 def widget_view(widget: dashboard.Widget, source: charts.Source) -> dict[str, Any]:
@@ -514,14 +515,21 @@ def create_app(book: Book, *, port: int | None = None) -> BoltAPI:  # noqa: PLR0
         widgets, problems = dashboard.read(book.root)
         source = charts.Source(state, book.config.currency, today)
         recent = sorted(state.operations.values(), key=lambda op: op.record.seq, reverse=True)[:8]
+        figures: dict[str, Any]
+        try:
+            figures = {
+                "worth": net_worth(state, as_of=today, currency=book.config.currency),
+                "month": cashflow(state, start=month_start, end=month_end, currency=book.config.currency)["total"],
+            }
+        except WealthbraidError as exc:
+            figures = {"figures_error": str(exc)}
         return render(
             request,
             "overview.html",
             {
                 "state": state,
                 "today": today,
-                "worth": net_worth(state, as_of=today, currency=book.config.currency),
-                "month": cashflow(state, start=month_start, end=month_end, currency=book.config.currency)["total"],
+                **figures,
                 "queue": review_queue(state),
                 "recent": [operation_view(state, op) for op in recent],
                 "widgets": [widget_view(widget, source) for widget in widgets],
