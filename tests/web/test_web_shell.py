@@ -142,9 +142,9 @@ def test_the_history_filter_marks_the_chosen_status(waiting_book):
 @pytest.mark.parametrize("template", TEMPLATES, ids=lambda path: path.name)
 def test_templates_hold_nothing_the_content_security_policy_blocks(template):
     source = template.read_text(encoding="utf-8")
-    assert not re.search(r"<style\b|\sstyle\s*=", source)
-    assert not re.search(r"\son[a-z]+\s*=", source)
-    for tag in re.findall(r"<script\b[^>]*>|<link\b[^>]*>", source):
+    assert not re.search(r"<style\b|\sstyle\s*=", source, re.IGNORECASE)
+    assert not re.search(r"\son[a-z]+\s*=", source, re.IGNORECASE)
+    for tag in re.findall(r"<script\b[^>]*>|<link\b[^>]*>", source, re.IGNORECASE):
         assert re.search(r'\s(?:src|href)="/static/[^"/]+"', tag), tag
 
 

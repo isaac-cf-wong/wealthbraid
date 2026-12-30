@@ -154,6 +154,12 @@ def test_what_was_chosen_survives_a_step(client):
     assert re.findall(r'<option value="(\w+)" selected>', html)[:2] == ["all", "3m"]
 
 
+def test_only_an_account_that_is_missing_is_called_missing(client):
+    widgets = [Widget("spending-trend", account="Expenses"), Widget("spending-trend", account="Expenses:Nope")]
+    html = _post(client, widgets, "down:0").text
+    assert re.findall(r">([^<>]+) \(not in this book\)", html) == ["Expenses:Nope"]
+
+
 @pytest.mark.parametrize("amount", ["1e30", "1e400", "1e-400", "1e999998", "1e-999999"])
 @pytest.mark.parametrize("commodity", ["EUR", "USD"])
 def test_the_overview_opens_with_amounts_of_any_size(book, amount, commodity):
@@ -397,7 +403,9 @@ def test_values_are_exact_and_have_the_same_number_of_decimals():
     view = draw(_chart("line", ["1E+3", "0.10", None, "-2.125"]), "half")
     assert [row["values"] for row in view["table"]["rows"]] == [["1000.000"], ["0.100"], ["—"], ["-2.125"]]
     assert view["latest"] == "-2.125"
-    assert draw(_chart("line", ["5", None], unit="%"), "half")["latest"] == "5%"
+    assert draw(_chart("line", [None, "5"], unit="%"), "half")["latest"] == "5%"
+    # The heading says "now", so an earlier value will not do.
+    assert draw(_chart("line", ["5", None], unit="%"), "half")["latest"] is None
     assert draw(_chart("line", [None]), "half")["latest"] is None
     # Hundreds of digits help nobody.
     huge = draw(_chart("line", ["1.25E+400", "3"]), "half")["table"]["rows"]

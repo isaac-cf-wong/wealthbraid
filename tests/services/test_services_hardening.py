@@ -9,8 +9,10 @@ from decimal import Decimal
 
 import pytest
 from conftest import AGENT, HUMAN, client_for, entry, open_accounts
+from typer.testing import CliRunner
 
 from wealthbraid.book.config import CategorizeRule, ImportProfile
+from wealthbraid.cli.main import app
 from wealthbraid.errors import ValidationError
 from wealthbraid.services.categorize import categorize
 from wealthbraid.services.explain import explain_change
@@ -81,11 +83,19 @@ def test_a_reconciliation_too_large_to_compare_is_still_an_exception(book, entri
     now = row["current_ledger_balance"]
     assert (now and Decimal(now)) == (Decimal("-9e999999") if entries == 1 else None)
     assert review_queue(book.state())["counts"]["reconciliation_exceptions"] == 1
+    listed = CliRunner().invoke(app, ["--book", str(book.root), "reconciliations"])
+    assert ("too large" in listed.output) == (entries == 2)
     client = client_for(create_app(book, port=8765), base_url="http://127.0.0.1:8765", raise_server_exceptions=False)
     for page in ("/", "/dashboard", "/review", "/lines", "/reconciliations", "/entries", "/operations", "/verify"):
         assert client.get(page).status_code == 200, page
     with pytest.raises(ValidationError, match="too large"):
         _reconcile(book, largest, account="Assets:Bank")
+
+
+@pytest.mark.parametrize("balance", ["abc", "", "NaN", "sNaN", "-Infinity"])
+def test_a_statement_balance_must_be_a_finite_number(funded_book, balance):
+    with pytest.raises(ValidationError, match="statement balance is not a"):
+        _reconcile(funded_book, balance)
 
 
 def test_reports_take_the_first_and_the_last_day_there_is(funded_book):

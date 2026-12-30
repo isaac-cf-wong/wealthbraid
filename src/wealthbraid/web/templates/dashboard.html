@@ -25,7 +25,7 @@
         <label>Account
           <select name="account">
             <option value="">{{ "All " ~ widget.kind.account | lower if widget.kind.account else "Choose one" }}</option>
-            {% if widget.account and widget.account not in names %}<option selected value="{{ widget.account }}">{{ widget.account }} (not in this book)</option>{% endif %}
+            {% if widget.account and widget.account != widget.kind.account and widget.account not in names %}<option selected value="{{ widget.account }}">{{ widget.account }} (not in this book)</option>{% endif %}
             {% for name in names %}<option{% if name == widget.account %} selected{% endif %}>{{ name }}</option>{% endfor %}
           </select>
         </label>

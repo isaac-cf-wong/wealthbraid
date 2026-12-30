@@ -93,7 +93,7 @@ def reconcile(  # noqa: PLR0913 - keyword-only options
         The comparison and the proposed operation.
 
     Raises:
-        ValidationError: If the account is not open or the balance is not a decimal.
+        ValidationError: If the account is not open or the balance is not a finite decimal.
 
     """
     state = book.state()
@@ -104,6 +104,8 @@ def reconcile(  # noqa: PLR0913 - keyword-only options
         statement = Decimal(statement_balance)
     except ArithmeticError as exc:
         raise ValidationError(f"statement balance is not a decimal: {statement_balance!r}") from exc
+    if not statement.is_finite():
+        raise ValidationError(f"statement balance is not a finite number: {statement_balance!r}")
     ledger = ledger_balance(state, account, date, commodity)
     difference = statement - ledger
     unmatched = unmatched_lines_for(state, account, date)

@@ -310,6 +310,6 @@ def draw(chart: Chart, width: str) -> dict[str, Any]:
         else:
             view["plot"] = _plot(chart, width)
     if chart.form == "line":
-        latest = [row["values"][0] for row in view["table"]["rows"] if row["values"][0] != "—"]
-        view["latest"] = latest[-1] + ("%" if chart.unit == "%" else "") if latest else None
+        latest = view["table"]["rows"][-1]["values"][0]
+        view["latest"] = None if latest == "—" else latest + ("%" if chart.unit == "%" else "")
     return view
