@@ -49,6 +49,7 @@ decides whether a payload is valid.
 
 ```text
 wealthbraid.toml                  settings: currency, user, policy, rules, import profiles
+dashboard.toml                    what the overview of the web UI shows (optional; a preference, not part of the log)
 records/2026/09.jsonl             append-only log segments, one canonical JSON record per line
 records/HEAD                      anchor: sequence number and id of the newest record
 evidence/sha256/ab/abcdef…        original documents, read-only, named by SHA-256

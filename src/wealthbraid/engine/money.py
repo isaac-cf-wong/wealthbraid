@@ -9,7 +9,7 @@ amounts of different commodities is an error rather than a silent coercion.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import ClassVar
 
 from wealthbraid import _core
@@ -17,6 +17,24 @@ from wealthbraid.engine.errors import (
     CommodityMismatchError,
     InvalidAmountError,
 )
+
+
+def rounded(value: Decimal, step: Decimal) -> Decimal:
+    """Round a value for a report, half to even.
+
+    Args:
+        value: The value.
+        step: The unit to round to, such as ``Decimal("0.01")``.
+
+    Returns:
+        The rounded value. One with more digits than the working precision
+        holds is returned as it is.
+
+    """
+    try:
+        return value.quantize(step, rounding=ROUND_HALF_EVEN)
+    except InvalidOperation:
+        return value
 
 
 @dataclass(frozen=True)

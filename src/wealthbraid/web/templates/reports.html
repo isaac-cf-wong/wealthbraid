@@ -2,7 +2,6 @@
 {% import "_macros.html" as m %}
 {% block title %}Reports{% endblock %}
 {% block content %}
-<h1>Reports</h1>
 <p class="lede">Computed from record {{ m.record_link(balances.basis.as_of_record) if balances.basis.as_of_record else "—" }}. To reproduce any report later, run <code>wealthbraid report … --at {{ balances.basis.as_of_record or "RECORD" }}</code>.</p>
 
 <form class="filters" method="get">
@@ -22,17 +21,17 @@
 <div class="card">
   <p>{{ m.amounts(explanation.opening) }} → <strong>{{ m.amounts(explanation.closing) }}</strong> (change {{ m.amounts(explanation.change) }})
     {% if explanation.reconciles %}<span class="badge balanced">decomposition adds up</span>{% else %}<span class="badge discrepancy">does not add up</span>{% endif %}</p>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>Contribution from</th><th class="num">Amount</th><th class="num">Postings</th></tr></thead>
     <tbody>{% for c in explanation.contributions %}<tr><td>{{ c.account }}</td><td class="num">{{ c.amount }} {{ c.commodity }}</td><td class="num">{{ c.postings }}</td></tr>{% endfor %}</tbody>
-  </table>
+  </table></div>
 </div>
 {% endif %}
 
 <div class="grid-2">
   <section>
     <h2>Income statement</h2>
-    <div class="card table-wrap">
+    <div class="table-wrap">
       <table>
         <tbody>
           <tr><th colspan="2">Income</th></tr>
@@ -46,7 +45,7 @@
   </section>
   <section>
     <h2>Balances on {{ end }}</h2>
-    <div class="card table-wrap">
+    <div class="table-wrap">
       <table>
         <tbody>
           {% for r in balances.accounts %}<tr><td>{{ r.account }}</td><td class="num">{{ m.amounts(r.balance) }}</td></tr>{% endfor %}
@@ -58,7 +57,7 @@
 </div>
 
 <h2>Cash flow ({{ cashflow.currency }})</h2>
-<div class="card table-wrap">
+<div class="table-wrap">
   <table>
     <thead><tr><th>Month</th><th class="num">Income</th><th class="num">Expenses</th><th class="num">Saved</th><th class="num">Rate</th></tr></thead>
     <tbody>

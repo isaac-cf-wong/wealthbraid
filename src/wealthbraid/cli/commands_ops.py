@@ -194,7 +194,7 @@ def review_command(at: AtOption = None, as_json: JsonOption = False) -> None:
             out.append(f"  … {counts['unmatched_lines'] - 20} more (`wealthbraid lines --unmatched`)")
         out.append(f"Reconciliation exceptions ({counts['reconciliation_exceptions']}):")
         out.extend(
-            f"  {r['id']}  {r['account']} {r['date']}  {r['status']}  difference now {r['current_difference']}"
+            f"  {r['id']}  {r['account']} {r['date']}  {r['status']}  difference now {r['current_difference'] or 'too large'}"
             for r in q["reconciliation_exceptions"]
         )
         out.append(f"Integrity issues ({counts['issues']}):")

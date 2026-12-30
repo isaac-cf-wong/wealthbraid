@@ -322,7 +322,14 @@ def reconciliations_command(at: AtOption = None, as_json: JsonOption = False) ->
         as_json,
         lambda data: table(
             [
-                (r["id"], r["account"], r["date"], r["statement_balance"], r["current_ledger_balance"], r["status"])
+                (
+                    r["id"],
+                    r["account"],
+                    r["date"],
+                    r["statement_balance"],
+                    r["current_ledger_balance"] or "too large",
+                    r["status"],
+                )
                 for r in data
             ],
             ["id", "account", "date", "statement", "ledger now", "status"],

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Sequence
+from contextlib import suppress
 from decimal import Decimal
 from typing import Any
 
@@ -22,6 +23,7 @@ from wealthbraid.book.book import Book
 from wealthbraid.book.state import BookState, OperationState
 from wealthbraid.engine.money import Commodity
 from wealthbraid.errors import ValidationError
+from wealthbraid.services.reports import calculating
 
 
 def _in_subtree(name: str, account: str) -> bool:
@@ -63,6 +65,7 @@ def unmatched_lines_for(state: BookState, account: str, date: dt.date) -> list[s
     ]
 
 
+@calculating()
 def reconcile(  # noqa: PLR0913 - keyword-only options
     book: Book,
     *,
@@ -90,7 +93,7 @@ def reconcile(  # noqa: PLR0913 - keyword-only options
         The comparison and the proposed operation.
 
     Raises:
-        ValidationError: If the account is not open or the balance is not a decimal.
+        ValidationError: If the account is not open or the balance is not a finite decimal.
 
     """
     state = book.state()
@@ -101,6 +104,8 @@ def reconcile(  # noqa: PLR0913 - keyword-only options
         statement = Decimal(statement_balance)
     except ArithmeticError as exc:
         raise ValidationError(f"statement balance is not a decimal: {statement_balance!r}") from exc
+    if not statement.is_finite():
+        raise ValidationError(f"statement balance is not a finite number: {statement_balance!r}")
     ledger = ledger_balance(state, account, date, commodity)
     difference = statement - ledger
     unmatched = unmatched_lines_for(state, account, date)
@@ -172,7 +177,8 @@ def reconciliation_status(state: BookState) -> list[dict[str, Any]]:
         * ``changed``: it agreed when recorded, but later changes moved the ledger balance;
         * ``discrepancy``: it never agreed and still does not.
 
-        :data:`RESOLVED_STATUSES` need no attention.
+        :data:`RESOLVED_STATUSES` need no attention. The current balance or the
+        difference is ``None`` where the amounts are too large to calculate it.
 
     """
     latest: dict[tuple[str, dt.date, str], str] = {}
@@ -180,8 +186,12 @@ def reconciliation_status(state: BookState) -> list[dict[str, Any]]:
         latest[(data.account, data.date, data.commodity)] = record_id
     rows = []
     for record_id, data in state.reconciliations:
-        now = ledger_balance(state, data.account, data.date, data.commodity)
         statement = Decimal(data.statement_balance)
+        now = difference = None
+        # Every page counts these rows, so one that cannot be calculated must not stop the others.
+        with suppress(ValidationError), calculating():
+            now = ledger_balance(state, data.account, data.date, data.commodity)
+            difference = statement - now
         recorded = Decimal(data.ledger_balance)
         new_lines = [
             line_id
@@ -206,8 +216,8 @@ def reconciliation_status(state: BookState) -> list[dict[str, Any]]:
                 "commodity": data.commodity,
                 "statement_balance": data.statement_balance,
                 "recorded_ledger_balance": data.ledger_balance,
-                "current_ledger_balance": str(now),
-                "current_difference": str(statement - now),
+                "current_ledger_balance": None if now is None else str(now),
+                "current_difference": None if difference is None else str(difference),
                 "new_unmatched_lines": new_lines,
                 "status": status,
             }

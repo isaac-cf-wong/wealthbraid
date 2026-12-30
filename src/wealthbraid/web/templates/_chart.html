@@ -1,0 +1,69 @@
+{% macro key(slot, name) %}<span class="key"><svg width="10" height="10" aria-hidden="true"><rect class="s{{ slot }}" width="10" height="10" rx="2"/></svg>{{ name }}</span>{% endmacro %}
+
+{% macro reading(chart, row) %}{{ row.name }}{% for column in chart.table.columns %}, {{ column.name }} {{ row["values"][loop.index0] }}{% endfor %}{% endmacro %}
+
+{% macro plot(widget, chart) %}
+<div class="plot">
+  <svg class="axis" width="{{ chart.plot.margin }}" height="{{ chart.plot.height + 24 }}" aria-hidden="true">
+    {% for tick in chart.plot.axis %}<text x="100%" y="{{ tick.y }}" dy="4">{{ tick.label }}</text>{% endfor %}
+  </svg>
+  <svg class="marks" height="{{ chart.plot.height + 24 }}" role="group" aria-label="{{ widget.title }}, {{ widget.period }}, in {{ chart.unit }}">
+    {% for tick in chart.plot.axis %}<line class="grid" x2="100%" y1="{{ tick.y }}" y2="{{ tick.y }}"/>{% endfor %}
+    {% for label in chart.plot.labels %}<text class="tick" x="{{ label.x }}%" y="{{ chart.plot.height + 18 }}">{{ label.text }}</text>{% endfor %}
+    {% for side, y, height in [("above", 0, chart.plot.zero), ("below", chart.plot.zero, chart.plot.height - chart.plot.zero)] %}
+      {% if chart.plot[side] %}<svg y="{{ y }}" width="100%" height="{{ height }}">{% for bar in chart.plot[side] %}<rect class="s{{ bar.slot }}" x="{{ bar.x }}%" y="{{ bar.y }}" width="{{ bar.width }}%" height="{{ bar.height }}" rx="{{ bar.round }}"/>{% endfor %}</svg>{% endif %}
+    {% endfor %}
+    {% if chart.form != "line" or 0 < chart.plot.zero < chart.plot.height %}<line class="zero" x2="100%" y1="{{ chart.plot.zero }}" y2="{{ chart.plot.zero }}"/>{% endif %}
+    {% if chart.plot.lines %}<svg width="100%" height="{{ chart.plot.height }}" viewBox="0 0 100 {{ chart.plot.height }}" preserveAspectRatio="none">{% for line in chart.plot.lines %}<path class="line l{{ line.slot }}" d="{{ line.path }}"/>{% endfor %}</svg>{% endif %}
+    {% for end in chart.plot.ends %}<circle class="dot s{{ end.slot }}" cx="{{ end.x }}%" cy="{{ end.y }}" r="4"/>{% endfor %}
+    {% for band in chart.plot.bands %}{% set row = chart.table.rows[loop.index0] %}
+    <a class="band" href="{{ row.href }}" data-row="{{ loop.index0 }}" aria-label="{{ reading(chart, row) }}"><rect x="{{ band.x }}%" width="{{ band.width }}%" height="{{ chart.plot.height }}"/>{% if chart.form == "line" %}<line x1="{{ band.centre }}%" x2="{{ band.centre }}%" y2="{{ chart.plot.height }}"/>{% endif %}{% for dot in band.dots %}<circle class="dot s{{ dot.slot }}" cx="{{ band.centre }}%" cy="{{ dot.y }}" r="4"/>{% endfor %}</a>
+    {% endfor %}
+  </svg>
+</div>
+{% endmacro %}
+
+{% macro bars(chart) %}
+{% if chart.form == "compare" %}<div class="legend">{{ key(1, "This month") }}<span class="key"><svg width="10" height="12" aria-hidden="true"><rect class="mark" x="4" width="2" height="12"/></svg>Average</span></div>{% endif %}
+<ul class="bars">
+  {% for bar in chart.bars %}{% set row = chart.table.rows[loop.index0] %}
+  <li>{% if row.href %}<a class="bar-name" href="{{ row.href }}" title="{{ row.name }}">{{ row.name }}</a>{% else %}<span class="bar-name">{{ row.name }}</span>{% endif %}
+    <svg class="bar" height="16" aria-hidden="true"><rect class="{{ "s1" if row.href else "s0" }}" x="{{ bar.x }}%" y="2" width="{{ bar.width }}%" height="12" rx="3"/>{% if bar.mark is not none %}<rect class="mark" x="{{ bar.mark }}%" width="2" height="16" transform="translate(-1)"/>{% endif %}</svg>
+    <span class="num">{{ row["values"][0] }}{% if chart.form == "compare" %} <span class="muted small">avg {{ row["values"][1] }}</span>{% endif %}</span></li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro split(widget, chart) %}
+<svg class="split" height="28" role="img" aria-label="{{ widget.title }}: {% for row in chart.table.rows %}{{ row.name }} {{ row["values"][1] }}%{% if not loop.last %}, {% endif %}{% endfor %}">
+  {% for part in chart.parts %}<rect class="s{{ part.slot }}" x="{{ part.x }}%" width="{{ part.width }}%" height="28"/>{% if not loop.first %}<rect class="gap" x="{{ part.x }}%" width="2" height="28"/>{% endif %}{% endfor %}
+</svg>
+<ul class="shares">
+  {% for row in chart.table.rows %}<li>{{ key(chart.parts[loop.index0].slot, row.name) }}<span class="num">{{ row["values"][0] }}</span><span class="num muted">{{ row["values"][1] }}%</span></li>{% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro chart(widget) %}
+<h2>{{ widget.title }}</h2>
+{% if widget.error %}
+<p class="warning" role="status">{{ widget.error[:1] | upper }}{{ widget.error[1:] }}. <a href="/dashboard">Customize</a></p>
+{% else %}
+{% set chart = widget.chart %}
+<p class="about">{% if widget.period %}{{ widget.period }} · {% endif %}{{ chart.unit }}{% if chart.latest %} · now <strong>{{ chart.latest }}</strong>{% endif %}</p>
+{% if chart.empty %}
+<div class="empty">Nothing to show yet.</div>
+{% else %}
+{% if chart.legend %}<div class="legend">{% for item in chart.legend %}{{ key(item.slot, item.name) }}{% endfor %}</div>{% endif %}
+{% if chart.plot %}{{ plot(widget, chart) }}{% elif chart.bars %}{{ bars(chart) }}{% else %}{{ split(widget, chart) }}{% endif %}
+{% endif %}
+{% for note in chart.notes %}<p class="note">{{ note }}</p>{% endfor %}
+{% if not chart.empty %}
+<details class="numbers"><summary>Numbers</summary>
+  <div class="table-wrap"><table>
+    <thead><tr><th></th>{% for column in chart.table.columns %}<th class="num"{% if column.slot is not none %} data-slot="{{ column.slot }}"{% endif %}>{{ column.name }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in chart.table.rows %}<tr><td>{% if row.href %}<a href="{{ row.href }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}</td>{% for value in row["values"] %}<td class="num">{{ value }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table></div>
+</details>
+{% endif %}
+{% endif %}
+{% endmacro %}

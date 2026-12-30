@@ -22,7 +22,7 @@ from wealthbraid.book.state import BookState, OperationState
 from wealthbraid.engine.inventory import Inventory
 from wealthbraid.engine.money import Commodity
 from wealthbraid.errors import NotFoundError, ValidationError
-from wealthbraid.services.reports import amounts, basis
+from wealthbraid.services.reports import amounts, basis, calculating
 from wealthbraid.store.records import RecordKind
 
 _ZERO = Decimal(0)
@@ -32,6 +32,7 @@ def _in_subtree(name: str, account: str) -> bool:
     return name == account or name.startswith(account + ":")
 
 
+@calculating()
 def explain_change(state: BookState, *, account: str, start: dt.date, end: dt.date) -> dict[str, Any]:
     """Decompose an account subtree's balance change over a period.
 
@@ -54,7 +55,9 @@ def explain_change(state: BookState, *, account: str, start: dt.date, end: dt.da
         raise ValidationError(f"the start date {start} must be on or before the end date {end}")
     if not any(_in_subtree(name, account) for name in state.accounts):
         raise NotFoundError(f"no account {account} or sub-account is open")
-    opening = state.ledger(end=start - dt.timedelta(days=1)).balance(account)
+    opening = Inventory()
+    if start > dt.date.min:
+        opening = state.ledger(end=start - dt.timedelta(days=1)).balance(account)
     closing = state.ledger(end=end).balance(account)
 
     contributions: dict[tuple[str, Commodity], Decimal] = defaultdict(lambda: _ZERO)

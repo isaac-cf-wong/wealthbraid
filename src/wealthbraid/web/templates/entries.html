@@ -2,7 +2,6 @@
 {% import "_macros.html" as m %}
 {% block title %}Ledger{% endblock %}
 {% block content %}
-<h1>Ledger</h1>
 <p class="lede">Current version of every entry, newest first. Open an entry to see its evidence, the operation behind it, and any corrections.</p>
 <form class="filters" method="get">
   <label>Account
@@ -11,15 +10,23 @@
       {% for a in accounts %}<option {% if account == a %}selected{% endif %}>{{ a }}</option>{% endfor %}
     </select>
   </label>
+  <label>Accounts below it
+    <select name="exact">
+      <option value="">included</option>
+      <option value="1"{% if exact %} selected{% endif %}>left out</option>
+    </select>
+  </label>
+  <label>From <input type="date" name="start" value="{{ start or "" }}"></label>
+  <label>To <input type="date" name="end" value="{{ end or "" }}"></label>
   <button class="btn">Filter</button>
 </form>
-<div class="card table-wrap">
+<div class="table-wrap">
   <table>
     <thead><tr><th>Date</th><th>Description</th><th>Postings</th><th></th></tr></thead>
     <tbody>
     {% for v in entries %}
       <tr>
-        <td class="small">{{ v.data.date }}</td>
+        <td class="small nowrap">{{ v.data.date }}</td>
         <td>{{ v.data.payee or "" }}<div class="small muted">{{ v.data.narration or "" }}</div></td>
         <td>
           <table class="postings">

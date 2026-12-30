@@ -8,17 +8,20 @@ import itertools
 from decimal import Decimal
 
 import pytest
-from conftest import AGENT, HUMAN, entry, open_accounts
+from conftest import AGENT, HUMAN, client_for, entry, open_accounts
+from typer.testing import CliRunner
 
 from wealthbraid.book.config import CategorizeRule, ImportProfile
+from wealthbraid.cli.main import app
 from wealthbraid.errors import ValidationError
 from wealthbraid.services.categorize import categorize
 from wealthbraid.services.explain import explain_change
 from wealthbraid.services.importing import import_csv
 from wealthbraid.services.reconcile import reconcile, reconciliation_status
-from wealthbraid.services.reports import net_worth
+from wealthbraid.services.reports import cashflow, net_worth
 from wealthbraid.services.review import review_queue
 from wealthbraid.services.scenarios import parse_spec, project
+from wealthbraid.web.app import create_app
 
 FEB = dt.date(2026, 2, 28)
 
@@ -56,6 +59,53 @@ def test_newer_reconciliation_supersedes_older_for_same_account_and_date(funded_
     statuses = [r["status"] for r in reconciliation_status(funded_book.state())]
     assert statuses == ["superseded", "balanced"]
     assert review_queue(funded_book.state())["counts"]["reconciliation_exceptions"] == 0
+
+
+@pytest.mark.parametrize("entries", [1, 2])
+def test_a_reconciliation_too_large_to_compare_is_still_an_exception(book, entries):
+    """With one entry the difference is no decimal, with two not even the balance is."""
+    open_accounts(book, "Assets:Bank", "Equity:Opening")
+    largest = "9e999999"
+    data = entry("2026-02-01", ("Assets:Bank", f"-{largest}"), ("Equity:Opening", largest))
+    record = {
+        "account": "Assets:Bank",
+        "date": "2026-02-28",
+        "commodity": "EUR",
+        "statement_balance": largest,
+        "ledger_balance": f"-{largest}",
+        "difference": "1.8e1000000",
+        "unmatched_lines": [],
+        "evidence": [],
+    }
+    _apply(book, *[{"kind": "entry", "data": data}] * entries, {"kind": "reconciliation", "data": record})
+    (row,) = reconciliation_status(book.state())
+    assert (row["status"], row["current_difference"]) == ("discrepancy", None)
+    now = row["current_ledger_balance"]
+    assert (now and Decimal(now)) == (Decimal("-9e999999") if entries == 1 else None)
+    assert review_queue(book.state())["counts"]["reconciliation_exceptions"] == 1
+    listed = CliRunner().invoke(app, ["--book", str(book.root), "reconciliations"])
+    assert listed.exit_code == 0
+    assert (now or "too large") in listed.output
+    client = client_for(create_app(book, port=8765), base_url="http://127.0.0.1:8765", raise_server_exceptions=False)
+    for page in ("/", "/dashboard", "/review", "/lines", "/reconciliations", "/entries", "/operations", "/verify"):
+        assert client.get(page).status_code == 200, page
+    with pytest.raises(ValidationError, match="too large"):
+        _reconcile(book, largest, account="Assets:Bank")
+
+
+@pytest.mark.parametrize("balance", ["abc", "", "NaN", "sNaN", "-Infinity"])
+def test_a_statement_balance_must_be_a_finite_number(funded_book, balance):
+    with pytest.raises(ValidationError, match="statement balance is not a"):
+        _reconcile(funded_book, balance)
+
+
+def test_reports_take_the_first_and_the_last_day_there_is(funded_book):
+    state = funded_book.state()
+    report = cashflow(state, start=dt.date(9999, 11, 5), end=dt.date.max, currency="EUR")
+    assert [row["period"] for row in report["months"]] == ["9999-11", "9999-12"]
+    explained = explain_change(state, account="Assets:Bank", start=dt.date.min, end=dt.date.max)
+    assert (explained["opening"], explained["reconciles"]) == ({}, True)
+    assert explained["change"] == explained["closing"]
 
 
 def test_back_dated_statement_line_reopens_a_reconciled_period(funded_book, tmp_path):

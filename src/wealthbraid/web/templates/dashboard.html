@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Customize{% endblock %}
+{% block crumbs %}<a href="/">Overview</a><span aria-hidden="true">/</span>{% endblock %}
+{% block scripts %}<script src="/static/layout.js" defer></script>{% endblock %}
+{% block content %}
+<form method="post" action="/dashboard" id="layout">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="lede">Choose what the overview shows, and in which order. You can add the same chart more than once, for example for two accounts. Nothing changes until you save.</p>
+  {% for problem in problems %}<div class="warning" role="status">{{ problem }}. Saving replaces the file.</div>{% endfor %}
+  <ol class="layout">
+    {% for widget in widgets %}{% set at = loop.index0 %}
+    <li class="card">
+      <input type="hidden" name="type" value="{{ widget.type }}">
+      <div class="layout-name"><strong>{{ widget.kind.title }}</strong><span class="muted small">{{ widget.kind.about }}</span></div>
+      <div class="filters">
+        <label>Width
+          <select name="width">{% for width in widths %}<option{% if width == widget.width %} selected{% endif %}>{{ width }}</option>{% endfor %}</select>
+        </label>
+        {% if widget.kind.period %}
+        <label>Period
+          <select name="period">{% for key, name in periods.items() %}<option value="{{ key }}"{% if key == widget.period %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+        </label>
+        {% else %}<input type="hidden" name="period" value="">{% endif %}
+        {% if widget.kind.account is not none %}{% set names = accounts[widget.kind.account] %}
+        <label>Account
+          <select name="account">
+            <option value="">{{ "All " ~ widget.kind.account | lower if widget.kind.account else "Choose one" }}</option>
+            {% if widget.account and widget.account != widget.kind.account and widget.account not in names %}<option selected value="{{ widget.account }}">{{ widget.account }} (not in this book)</option>{% endif %}
+            {% for name in names %}<option{% if name == widget.account %} selected{% endif %}>{{ name }}</option>{% endfor %}
+          </select>
+        </label>
+        {% else %}<input type="hidden" name="account" value="">{% endif %}
+      </div>
+      <div class="layout-steps">
+        {% for step, sign, off in [("up", "↑", loop.first), ("down", "↓", loop.last), ("remove", "Remove", false)] %}
+        <button class="btn" name="action" value="{{ step }}:{{ at }}" aria-label="{{ {"up": "Move up", "down": "Move down", "remove": "Remove"}[step] }}: {{ widget.kind.title }}"{% if off %} disabled{% endif %}{% if (at, step) == focus %} autofocus{% endif %} hx-post="/dashboard" hx-target="#layout" hx-select="#layout" hx-swap="outerHTML">{{ sign }}</button>
+        {% endfor %}
+      </div>
+    </li>
+    {% else %}
+    <li class="card empty">The overview is empty.</li>
+    {% endfor %}
+  </ol>
+  <div class="card filters">
+    <label>Add
+      {% set missing = kinds | reject("in", widgets | map(attribute="type") | list) | first %}
+      <select name="new">{% for key, kind in kinds.items() %}<option value="{{ key }}"{% if key == missing %} selected{% endif %}>{{ kind.title }} – {{ kind.about }}</option>{% endfor %}</select>
+    </label>
+    <button class="btn" name="action" value="add"{% if is_full %} disabled{% endif %} hx-post="/dashboard" hx-target="#layout" hx-select="#layout" hx-swap="outerHTML">Add</button>
+    {% if is_full %}<span class="muted small">The overview is full.</span>{% endif %}
+  </div>
+  <div class="decide">
+    <button class="btn primary" name="action" value="save">Save</button>
+    <a class="btn" href="/">Cancel</a>
+    <button class="btn" name="action" value="reset" hx-post="/dashboard" hx-target="#layout" hx-select="#layout" hx-swap="outerHTML">Back to the default</button>
+  </div>
+</form>
+{% endblock %}
